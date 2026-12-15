@@ -15,7 +15,7 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_plain_numeric_version_identity(self) -> None:
         init_text = INIT.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "0.0.9"', init_text)
+        self.assertIn('APP_VERSION = "0.1.0"', init_text)
         self.assertNotIn("RELEASE_LABEL", init_text)
         self.assertNotIn("RELEASE_LABEL", self.text)
 
@@ -102,8 +102,8 @@ class HelpUiStaticTests(unittest.TestCase):
     def test_identity_conflict_history_and_multiselect_contract(self) -> None:
         for marker in (
             'class GitIdentityDialog(QDialog)',
-            'QAction("Git Identity…", self)',
-            'Git Identity Required',
+            'QAction("Git Author Identity…", self)',
+            'Git Author Identity Required',
             'self.repo.set_identity(',
             'self.repo.clear_local_identity()',
             'class ConflictDialog(QDialog)',
@@ -121,6 +121,26 @@ class HelpUiStaticTests(unittest.TestCase):
             'repo.revert_commit(',
         ):
             self.assertIn(marker, self.text)
+
+    def test_remote_authentication_gui_contract(self) -> None:
+        for marker in (
+            'class RemoteAuthenticationDialog(QDialog)',
+            'QAction("Remote Authentication…", self)',
+            'QPushButton("Sign in with Browser", self)',
+            'QPushButton("Check Status", self)',
+            'QPushButton("Sign Out…", self)',
+            'github_login_args(',
+            'github_setup_git_args(',
+            'github_status_args(',
+            'GH_PROMPT_DISABLED',
+            'Remote Authentication Required',
+            'Existing local commits and working files are unchanged',
+            'QPushButton("Authenticate GitHub…", self)',
+            '("GitHub CLI", self._github_cli_version_text())',
+        ):
+            self.assertIn(marker, self.text)
+        for forbidden in ('Open Git Shell', 'gh auth login"', 'password_edit', 'token_edit'):
+            self.assertNotIn(forbidden, self.text)
 
     def test_blocking_read_work_uses_background_worker(self) -> None:
         for marker in (

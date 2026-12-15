@@ -53,6 +53,11 @@ from PyQt6.QtWidgets import (
 
 from gitten import APP_NAME, APP_VERSION
 from gitten.git_backend import Change, DiffHunk, GitError, GitRepository, Remote
+from gitten.github_auth import (
+    RemoteAuthTarget, github_cli_path, github_login_args, github_logout_args,
+    github_setup_git_args, github_status_args, is_remote_authentication_error,
+    parse_github_status, remote_auth_target, sanitize_auth_output,
+)
 from gitten.runtime_paths import RuntimePaths
 
 MAX_CONFIG_SIZE = 64 * 1024
@@ -135,9 +140,10 @@ GIT_TERMINOLOGY = (
     ("Remote", "Push", "Send your local commits to a remote repository such as GitHub.", "If the current branch has no upstream, Push opens Publish Branch so you can choose the remote and optionally establish tracking."),
     ("Remote", "Clone", "Create a new local repository by copying an existing remote repository and its Git history.", "Use File → Clone Repository… to create and open a local copy."),
     ("Remote", "Fast-forward", "A simple update where your branch can move directly to a newer commit without creating a merge commit.", "gitten's --ff-only pull accepts this simple case and stops on divergent history."),
-    ("Everyday", "Git identity", "The author name and email Git records on commits. Git can configure these globally or override them in one repository.", "Repository → Git Identity… shows effective values, their sources and lets you manage either scope."),
-    ("Everyday", "Global configuration", "Git settings that apply to repositories for the current user unless a repository overrides them.", "Git Identity… can save user.name and user.email globally through system Git."),
-    ("Everyday", "Repository configuration", "Git settings stored for one repository and taking precedence over matching global values.", "Git Identity… can create or remove a repository-local identity override."),
+    ("Everyday", "Git author identity", "The author name and email Git records on commits. This identifies the author of a commit; it does not sign you in to a remote hosting service.", "Repository → Git Author Identity… shows effective values, their sources and lets you manage either scope."),
+    ("Everyday", "Remote authentication", "The separate credentials used by a remote host such as GitHub when Git fetches, pulls or pushes. Author name/email is not a remote login.", "Repository → Remote Authentication… provides the supported graphical GitHub sign-in workflow without exposing a shell."),
+    ("Everyday", "Global configuration", "Git settings that apply to repositories for the current user unless a repository overrides them.", "Git Author Identity… can save user.name and user.email globally through system Git."),
+    ("Everyday", "Repository configuration", "Git settings stored for one repository and taking precedence over matching global values.", "Git Author Identity… can create or remove a repository-local identity override."),
     ("Recovery", "Restore", "Copy a historical file version into the working tree without automatically creating a commit.", "Select a changed file from History and choose Restore File…; review and commit it normally afterward."),
     ("Recovery", "Revert", "Create a new commit that undoes the effect of an older commit while preserving the original history.", "History provides Revert Commit…; this is intentionally different from restoring one file."),
     ("Recovery", "Reset", "Move a branch pointer to another commit. Some reset modes can also rewrite the staging area or working tree and can be destructive.", "gitten deliberately does not expose casual hard-reset controls in the lightweight core."),
@@ -617,6 +623,10 @@ class CloneRepositoryDialog(QDialog):
         destination_layout.addWidget(browse)
         layout.addRow("Destination:", destination_row)
 
+        self.auth_button = QPushButton("Authenticate GitHub…", self)
+        self.auth_button.clicked.connect(self._authenticate_github)
+        layout.addRow("Private GitHub repository:", self.auth_button)
+
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok,
             self,
@@ -654,6 +664,19 @@ class CloneRepositoryDialog(QDialog):
             return
         name = self._suggest_name(self.repository_edit.text())
         self.destination_edit.setText(str(Path(selected) / name) if name else selected)
+
+    def _authenticate_github(self) -> None:
+        url = self.repository_edit.text().strip()
+        target = remote_auth_target(url)
+        if target is None or not target.supports_gui_auth:
+            QMessageBox.information(
+                self, app_dialog_title("Remote Authentication"),
+                "Enter a GitHub repository URL before opening GitHub authentication.",
+            )
+            return
+        parent = self.parentWidget()
+        if parent is not None and hasattr(parent, "show_remote_authentication"):
+            parent.show_remote_authentication(remote_url=url)
 
     def _accept_if_valid(self) -> None:
         if not self.repository_edit.text().strip():
@@ -830,10 +853,10 @@ class GitIdentityDialog(QDialog):
         super().__init__(window)
         self.window = window
         self.repo = window.repository
-        self.setWindowTitle(app_dialog_title("Git Identity"))
+        self.setWindowTitle(app_dialog_title("Git Author Identity"))
         self.setMinimumWidth(560)
         layout = QVBoxLayout(self)
-        intro = QLabel("Manage the author identity used by system Git for commits.", self)
+        intro = QLabel("Manage the author identity recorded by system Git on commits. This is separate from remote authentication.", self)
         intro.setWordWrap(True)
         layout.addWidget(intro)
         effective = QFormLayout()
@@ -922,6 +945,289 @@ class GitIdentityDialog(QDialog):
             self.window.show_git_error(exc)
             return
         self.reload()
+
+
+class RemoteAuthenticationDialog(QDialog):
+    """Graphical GitHub authentication backed by GitHub CLI, never by stored Gitten secrets."""
+    def __init__(
+        self,
+        window: "GittenWindow",
+        *,
+        preferred_remote: str = "",
+        remote_url: str = "",
+    ) -> None:
+        super().__init__(window)
+        self.window = window
+        self.repo = window.repository
+        self.direct_url = remote_url.strip()
+        self._remotes: list[Remote] = []
+        self.target: RemoteAuthTarget | None = None
+        self.authenticated = False
+        self.login = ""
+        self._operation = ""
+        self._captured_output = ""
+        self.gh_path = github_cli_path()
+
+        self.setWindowTitle(app_dialog_title("Remote Authentication"))
+        self.setMinimumWidth(650)
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Remote authentication is separate from Git author identity. "
+            "For GitHub remotes, gitten can drive GitHub CLI's browser sign-in without exposing a shell or storing your token itself.",
+            self,
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        form = QFormLayout()
+        self.remote_combo = QComboBox(self)
+        self.remote_combo.currentIndexChanged.connect(self._remote_changed)
+        self.remote_value = QLabel(self)
+        self.host_value = QLabel(self)
+        self.protocol_value = QLabel(self)
+        self.provider_value = QLabel(self)
+        self.cli_value = QLabel(self)
+        self.status_value = QLabel(self)
+        self.account_value = QLabel(self)
+        for label in (
+            self.remote_value, self.host_value, self.protocol_value, self.provider_value,
+            self.cli_value, self.status_value, self.account_value,
+        ):
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        if self.direct_url:
+            form.addRow("Remote URL:", self.remote_value)
+        else:
+            form.addRow("Remote:", self.remote_combo)
+            form.addRow("Remote URL:", self.remote_value)
+        form.addRow("Host:", self.host_value)
+        form.addRow("Protocol:", self.protocol_value)
+        form.addRow("Provider:", self.provider_value)
+        form.addRow("GitHub CLI:", self.cli_value)
+        form.addRow("Status:", self.status_value)
+        form.addRow("Account:", self.account_value)
+        layout.addLayout(form)
+
+        activity_label = QLabel("Authentication activity:", self)
+        layout.addWidget(activity_label)
+        self.activity = QPlainTextEdit(self)
+        self.activity.setReadOnly(True)
+        self.activity.setMaximumBlockCount(500)
+        self.activity.setMinimumHeight(150)
+        self.activity.setPlaceholderText("GitHub CLI status and browser-authentication messages appear here. Tokens are never requested or displayed by gitten.")
+        layout.addWidget(self.activity)
+
+        actions = QHBoxLayout()
+        self.check_button = QPushButton("Check Status", self)
+        self.sign_in_button = QPushButton("Sign in with Browser", self)
+        self.sign_out_button = QPushButton("Sign Out…", self)
+        self.install_button = QPushButton("GitHub CLI Information", self)
+        actions.addWidget(self.check_button)
+        actions.addWidget(self.sign_in_button)
+        actions.addWidget(self.sign_out_button)
+        actions.addWidget(self.install_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        buttons.rejected.connect(self.accept)
+        layout.addWidget(buttons)
+
+        self.process = QProcess(self)
+        self.process.readyReadStandardOutput.connect(self._read_process_output)
+        self.process.readyReadStandardError.connect(self._read_process_output)
+        self.process.finished.connect(self._process_finished)
+        self.process.errorOccurred.connect(self._process_error)
+        self.check_button.clicked.connect(self.check_status)
+        self.sign_in_button.clicked.connect(self.sign_in)
+        self.sign_out_button.clicked.connect(self.sign_out)
+        self.install_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://cli.github.com/"))
+        )
+
+        self._load_remotes(preferred_remote)
+
+    def _load_remotes(self, preferred_remote: str) -> None:
+        if self.direct_url:
+            self.remote_value.setText(self.direct_url)
+            self._apply_target(remote_auth_target(self.direct_url))
+            return
+        self.remote_combo.blockSignals(True)
+        self.remote_combo.clear()
+        try:
+            self._remotes = self.repo.remotes() if self.repo is not None else []
+        except GitError as exc:
+            self._remotes = []
+            self.activity.setPlainText(str(exc))
+        for remote in self._remotes:
+            self.remote_combo.addItem(remote.name)
+        if preferred_remote:
+            index = self.remote_combo.findText(preferred_remote)
+            if index >= 0:
+                self.remote_combo.setCurrentIndex(index)
+        self.remote_combo.blockSignals(False)
+        self._remote_changed()
+
+    def _remote_changed(self, _index: int = -1) -> None:
+        index = self.remote_combo.currentIndex()
+        if not (0 <= index < len(self._remotes)):
+            self.remote_value.setText("No configured remote")
+            self._apply_target(None)
+            return
+        remote = self._remotes[index]
+        url = remote.push_url or remote.fetch_url
+        self.remote_value.setText(url)
+        self._apply_target(remote_auth_target(url))
+
+    def _apply_target(self, target: RemoteAuthTarget | None) -> None:
+        self.target = target
+        self.authenticated = False
+        self.login = ""
+        if target is None:
+            self.host_value.setText("—")
+            self.protocol_value.setText("—")
+            self.provider_value.setText("—")
+            self.status_value.setText("No network remote selected")
+            self.account_value.setText("—")
+        else:
+            self.host_value.setText(target.host)
+            self.protocol_value.setText(target.protocol.upper())
+            self.provider_value.setText(target.provider)
+            self.status_value.setText("Not checked")
+            self.account_value.setText("—")
+        self.cli_value.setText(self.gh_path or "Not found on PATH")
+        supported = bool(target and target.supports_gui_auth and self.gh_path)
+        self.check_button.setEnabled(supported and self.process.state() == QProcess.ProcessState.NotRunning)
+        self.sign_in_button.setEnabled(supported and self.process.state() == QProcess.ProcessState.NotRunning)
+        self.sign_out_button.setEnabled(False)
+        self.install_button.setVisible(not bool(self.gh_path))
+        if target is not None and not target.supports_gui_auth:
+            self.status_value.setText("No built-in graphical authentication provider for this host")
+        elif target is not None and target.supports_gui_auth and not self.gh_path:
+            self.status_value.setText("GitHub CLI is required for browser sign-in")
+        if supported:
+            self.check_status()
+
+    def _set_busy(self, busy: bool) -> None:
+        supported = bool(self.target and self.target.supports_gui_auth and self.gh_path)
+        self.remote_combo.setEnabled(not busy and not bool(self.direct_url))
+        self.check_button.setEnabled(supported and not busy)
+        self.sign_in_button.setEnabled(supported and not busy)
+        self.sign_out_button.setEnabled(supported and not busy and self.authenticated)
+
+    def _start(self, operation: str, args: list[str], message: str) -> None:
+        if not self.gh_path or self.process.state() != QProcess.ProcessState.NotRunning:
+            return
+        self._operation = operation
+        self._captured_output = ""
+        self.activity.clear()
+        self.status_value.setText(message)
+        self._set_busy(True)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("GH_PROMPT_DISABLED", "1")
+        env.insert("GH_SPINNER_DISABLED", "1")
+        env.insert("NO_COLOR", "1")
+        self.process.setProcessEnvironment(env)
+        self.process.setProgram(self.gh_path)
+        self.process.setArguments(args)
+        self.process.start()
+
+    def check_status(self) -> None:
+        if self.target is None or not self.target.supports_gui_auth:
+            return
+        self._start("status", github_status_args(self.target.host), "Checking GitHub authentication…")
+
+    def sign_in(self) -> None:
+        if self.target is None or not self.target.supports_gui_auth:
+            return
+        self._start(
+            "login",
+            github_login_args(self.target.host, self.target.protocol),
+            "Browser authentication in progress… Follow the GitHub page opened by GitHub CLI.",
+        )
+
+    def sign_out(self) -> None:
+        if self.target is None or not self.authenticated:
+            return
+        answer = QMessageBox.question(
+            self,
+            app_dialog_title("Sign Out of GitHub"),
+            f"Sign out {self.login or 'the active account'} from {self.target.host}?\n\n"
+            "GitHub CLI owns the stored credential; gitten does not keep a copy.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start(
+            "logout",
+            github_logout_args(self.target.host, self.login),
+            "Signing out…",
+        )
+
+    def _read_process_output(self) -> None:
+        stdout = bytes(self.process.readAllStandardOutput()).decode("utf-8", "replace")
+        stderr = bytes(self.process.readAllStandardError()).decode("utf-8", "replace")
+        raw = stdout + stderr
+        if not raw:
+            return
+        self._captured_output += raw
+        safe = sanitize_auth_output(raw)
+        if safe:
+            self.activity.appendPlainText(safe)
+
+    def _process_finished(self, exit_code: int, _status: QProcess.ExitStatus) -> None:
+        self._read_process_output()
+        operation = self._operation
+        self._operation = ""
+        target = self.target
+        if operation == "status":
+            result = parse_github_status(self._captured_output, exit_code)
+            self.authenticated = result.authenticated
+            self.login = result.login
+            if result.authenticated:
+                self.status_value.setText("Authenticated")
+                self.account_value.setText(result.login or "Active GitHub account")
+                if result.protocol:
+                    self.protocol_value.setText(result.protocol.upper())
+            else:
+                self.status_value.setText("Not authenticated")
+                self.account_value.setText("—")
+            self._set_busy(False)
+            return
+        if operation == "login":
+            if exit_code == 0 and target is not None:
+                self._start(
+                    "setup",
+                    github_setup_git_args(target.host),
+                    "Browser sign-in completed. Configuring system Git to use GitHub CLI credentials…",
+                )
+            else:
+                self.status_value.setText("Authentication failed or was cancelled")
+                self._set_busy(False)
+            return
+        if operation == "setup":
+            if exit_code == 0 and target is not None:
+                self.status_value.setText("Git credential helper configured")
+                self._start("status", github_status_args(target.host), "Verifying authentication…")
+            else:
+                self.status_value.setText("Signed in, but Git credential setup failed")
+                self._set_busy(False)
+            return
+        if operation == "logout":
+            if exit_code == 0 and target is not None:
+                self.authenticated = False
+                self.login = ""
+                self._start("status", github_status_args(target.host), "Checking signed-out state…")
+            else:
+                self.status_value.setText("Sign-out failed")
+                self._set_busy(False)
+            return
+        self._set_busy(False)
+
+    def _process_error(self, _error: QProcess.ProcessError) -> None:
+        self.status_value.setText("GitHub CLI process could not be started")
+        self._set_busy(False)
 
 
 class ConflictDialog(QDialog):
@@ -1040,7 +1346,9 @@ class GittenWindow(QMainWindow):
         self._selected_history_path: str | None = None
         self._network_action = ""
         self._network_kind = ""
+        self._network_args: list[str] = []
         self._clone_destination: Path | None = None
+        self._clone_source = ""
         self.git_process = QProcess(self)
         self.git_process.finished.connect(self._network_finished)
         self.thread_pool = QThreadPool(self)
@@ -1328,8 +1636,10 @@ class GittenWindow(QMainWindow):
         self.remotes_action.triggered.connect(self.show_remotes)
         self.branches_action = QAction("Branches…", self)
         self.branches_action.triggered.connect(self.show_branches)
-        self.identity_action = QAction("Git Identity…", self)
+        self.identity_action = QAction("Git Author Identity…", self)
         self.identity_action.triggered.connect(self.show_git_identity)
+        self.authentication_action = QAction("Remote Authentication…", self)
+        self.authentication_action.triggered.connect(self.show_remote_authentication)
 
         self.stage_action = QAction("Stage", self)
         self.stage_action.triggered.connect(self.stage_selected)
@@ -1392,6 +1702,7 @@ class GittenWindow(QMainWindow):
         repo_menu.addAction(self.branches_action)
         repo_menu.addSeparator()
         repo_menu.addAction(self.identity_action)
+        repo_menu.addAction(self.authentication_action)
 
         changes_menu = self.menuBar().addMenu("&Changes")
         changes_menu.addAction(self.stage_action)
@@ -1478,7 +1789,9 @@ class GittenWindow(QMainWindow):
             return
         self._network_action = "Clone"
         self._network_kind = "clone"
+        self._network_args = ["clone", repository, str(destination)]
         self._clone_destination = destination
+        self._clone_source = repository
         env = QProcessEnvironment.systemEnvironment()
         env.insert("GIT_TERMINAL_PROMPT", "0")
         self.git_process.setProcessEnvironment(env)
@@ -1730,7 +2043,7 @@ class GittenWindow(QMainWindow):
         self.init_action.setEnabled(not busy)
         if hasattr(self, "recent_menu"):
             self.recent_menu.setEnabled(not busy)
-        for action in (self.refresh_action, self.open_folder_action, self.branches_action, self.identity_action, self.stage_all_action, self.unstage_all_action):
+        for action in (self.refresh_action, self.open_folder_action, self.branches_action, self.identity_action, self.authentication_action, self.stage_all_action, self.unstage_all_action):
             action.setEnabled(has_repo and not busy)
         self.remotes_action.setEnabled(has_repo and not busy)
         for action in (self.fetch_action, self.pull_action, self.push_action):
@@ -2097,10 +2410,10 @@ class GittenWindow(QMainWindow):
         except GitError as exc:
             if GitRepository.is_identity_error(exc):
                 prompt = QMessageBox(self)
-                prompt.setWindowTitle(app_dialog_title("Git Identity Required"))
+                prompt.setWindowTitle(app_dialog_title("Git Author Identity Required"))
                 prompt.setIcon(QMessageBox.Icon.Warning)
                 prompt.setText("Git cannot create this commit because no author name and email are configured.")
-                configure = prompt.addButton("Configure Identity…", QMessageBox.ButtonRole.AcceptRole)
+                configure = prompt.addButton("Configure Author Identity…", QMessageBox.ButtonRole.AcceptRole)
                 prompt.addButton(QMessageBox.StandardButton.Cancel)
                 prompt.exec()
                 if prompt.clickedButton() is configure and self.show_git_identity():
@@ -2120,6 +2433,93 @@ class GittenWindow(QMainWindow):
         if self.repository is None:
             return False
         return GitIdentityDialog(self).exec() == QDialog.DialogCode.Accepted
+
+    def _preferred_remote_name(self) -> str:
+        repo = self.repository
+        if repo is None:
+            return ""
+        try:
+            branch = repo.branch()
+            upstream = repo.branch_upstream(branch)
+            if upstream and "/" in upstream:
+                return upstream.split("/", 1)[0]
+            remotes = repo.remotes()
+        except GitError:
+            return ""
+        if len(remotes) == 1:
+            return remotes[0].name
+        if any(remote.name == "origin" for remote in remotes):
+            return "origin"
+        return remotes[0].name if remotes else ""
+
+    def _remote_name_from_args(self, args: list[str]) -> str:
+        repo = self.repository
+        if repo is None:
+            return ""
+        try:
+            names = {remote.name for remote in repo.remotes()}
+        except GitError:
+            return ""
+        for arg in args[1:]:
+            if arg in names:
+                return arg
+        return ""
+
+    def show_remote_authentication(
+        self,
+        *,
+        preferred_remote: str = "",
+        remote_url: str = "",
+    ) -> bool:
+        if not remote_url and self.repository is None:
+            return False
+        dialog = RemoteAuthenticationDialog(
+            self,
+            preferred_remote=preferred_remote or self._preferred_remote_name(),
+            remote_url=remote_url,
+        )
+        dialog.exec()
+        return dialog.authenticated
+
+    def _show_remote_authentication_failure(
+        self,
+        operation: str,
+        detail: str,
+        *,
+        remote_url: str = "",
+        preferred_remote: str = "",
+        can_retry: bool,
+    ) -> bool:
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle(app_dialog_title("Remote Authentication Required"))
+        prompt.setIcon(QMessageBox.Icon.Warning)
+        prompt.setText(f"{operation} could not authenticate with the remote host.")
+        safe_detail = sanitize_auth_output(detail)
+        message = (
+            "Git author name/email is separate from remote authentication. "
+            "For GitHub remotes, gitten can open GitHub's browser sign-in through GitHub CLI and then "
+            "configure system Git to use that credential.\n\n"
+            "Existing local commits and working files are unchanged by this failed network operation."
+        )
+        if safe_detail:
+            message += f"\n\nGit reported:\n{safe_detail}"
+        prompt.setInformativeText(message)
+        authenticate = prompt.addButton("Configure Authentication…", QMessageBox.ButtonRole.AcceptRole)
+        prompt.addButton(QMessageBox.StandardButton.Cancel)
+        prompt.exec()
+        if prompt.clickedButton() is not authenticate:
+            return False
+        ready = self.show_remote_authentication(preferred_remote=preferred_remote, remote_url=remote_url)
+        if ready and can_retry:
+            retry = QMessageBox.question(
+                self,
+                app_dialog_title(f"Retry {operation}"),
+                f"Remote authentication is configured. Retry {operation} now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            return retry == QMessageBox.StandardButton.Yes
+        return ready
 
     # ---------- branches / files ----------
     def _branch_combo_changed(self, _index: int) -> None:
@@ -2213,7 +2613,9 @@ class GittenWindow(QMainWindow):
             return
         self._network_action = label
         self._network_kind = "repository"
+        self._network_args = list(args)
         self._clone_destination = None
+        self._clone_source = ""
         env = QProcessEnvironment.systemEnvironment()
         env.insert("GIT_TERMINAL_PROMPT", "0")
         self.git_process.setProcessEnvironment(env)
@@ -2229,10 +2631,14 @@ class GittenWindow(QMainWindow):
         stderr = bytes(self.git_process.readAllStandardError()).decode("utf-8", "replace").strip()
         label = self._network_action or "Git operation"
         kind = self._network_kind
+        failed_args = list(self._network_args)
         clone_destination = self._clone_destination
+        clone_source = self._clone_source
         self._network_action = ""
         self._network_kind = ""
+        self._network_args = []
         self._clone_destination = None
+        self._clone_source = ""
         detail = "\n".join(x for x in (stdout, stderr) if x).strip()
         if kind == "clone":
             self._update_repository_state()
@@ -2242,7 +2648,14 @@ class GittenWindow(QMainWindow):
                 if detail:
                     QMessageBox.information(self, app_dialog_title("Clone"), detail)
             else:
-                QMessageBox.warning(self, app_dialog_title("Clone Failed"), detail or f"Git exited with status {exit_code}.")
+                if is_remote_authentication_error(detail):
+                    ready = self._show_remote_authentication_failure(
+                        "Clone", detail, remote_url=clone_source, can_retry=False,
+                    )
+                    if ready:
+                        self.statusBar().showMessage("Authentication configured. Retry Clone Repository… with a clean destination.", 10000)
+                else:
+                    QMessageBox.warning(self, app_dialog_title("Clone Failed"), detail or f"Git exited with status {exit_code}.")
             return
         self._update_repository_state()
         self.refresh_repository()
@@ -2255,7 +2668,14 @@ class GittenWindow(QMainWindow):
             if detail:
                 QMessageBox.information(self, app_dialog_title(label), detail)
         else:
-            QMessageBox.warning(self, app_dialog_title(f"{label} Failed"), detail or f"Git exited with status {exit_code}.")
+            if is_remote_authentication_error(detail):
+                ready = self._show_remote_authentication_failure(
+                    label, detail, preferred_remote=self._remote_name_from_args(failed_args), can_retry=True,
+                )
+                if ready and failed_args:
+                    self.run_network_git(label, failed_args)
+            else:
+                QMessageBox.warning(self, app_dialog_title(f"{label} Failed"), detail or f"Git exited with status {exit_code}.")
 
     def _network_error(self, _error: QProcess.ProcessError) -> None:
         if self.git_process.state() == QProcess.ProcessState.NotRunning:
@@ -2349,8 +2769,23 @@ class GittenWindow(QMainWindow):
         self.terminology_dialog = dialog
         dialog.show()
 
+    def _github_cli_version_text(self) -> str:
+        gh = github_cli_path()
+        if not gh:
+            return "Not installed"
+        try:
+            proc = subprocess.run(
+                [gh, "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", check=False, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return "GitHub CLI version could not be read."
+        text = (proc.stdout or proc.stderr).strip()
+        return text.splitlines()[0] if text else "GitHub CLI version could not be read."
+
     def _runtime_rows(self) -> tuple[tuple[str, str], ...]:
         git_path = shutil.which("git") or "Not found on PATH"
+        gh_path = github_cli_path() or "Not found on PATH"
         return (
             ("Application", f"{APP_NAME} {APP_VERSION}"),
             ("Runtime", self.runtime_paths.runtime_label),
@@ -2359,6 +2794,8 @@ class GittenWindow(QMainWindow):
             ("Qt", QT_VERSION_STR),
             ("Git", self._git_version_text()),
             ("Git executable", git_path),
+            ("GitHub CLI", self._github_cli_version_text()),
+            ("GitHub CLI executable", gh_path),
             ("Python executable", sys.executable),
             ("Platform", platform.platform()),
             ("Preferences", str(self.runtime_paths.config_path)),

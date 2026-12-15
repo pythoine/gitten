@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.0.9."""
+"""Static source-release checks for gitten 0.1.0."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.0.9"
+EXPECTED_VERSION = "0.1.0"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -134,7 +134,7 @@ def main() -> int:
         fail(f"root must contain exactly main.py as its Python file: {root_py}")
     if root_json != ["suite-pythoine-component.json"]:
         fail(f"root must contain exactly suite-pythoine-component.json as its JSON file: {root_json}")
-    for path in (ROOT/"README.md", ROOT/"LICENSE", ROOT/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"assets/icons/gitten.png"):
+    for path in (ROOT/"README.md", ROOT/"LICENSE", ROOT/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"github_auth.py", PROGRAM/"assets/icons/gitten.png"):
         if not path.is_file(): fail(f"missing required file: {path.relative_to(ROOT)}")
     for path in (ROOT/"main.py", PROGRAM/"tools/release_check.py", PROGRAM/"packaging/fedora/build-appimage.sh", PROGRAM/"packaging/fedora/test-appimage.sh", PROGRAM/"packaging/appimage/AppRun", PROGRAM/"portable/run-gitten.sh"):
         if path.stat().st_mode & 0o111 == 0:
@@ -238,7 +238,7 @@ def main() -> int:
             fail(f"unauthorised force branch/push behavior found: {forbidden}")
 
     for marker in (
-        'class GitIdentityDialog(QDialog)', 'QAction("Git Identity…", self)', 'Git Identity Required',
+        'class GitIdentityDialog(QDialog)', 'QAction("Git Author Identity…", self)', 'Git Author Identity Required',
         'class ConflictDialog(QDialog)', 'QAction("Resolve Conflict…", self)', 'Stage as Resolved',
         'QAbstractItemView.SelectionMode.ExtendedSelection', 'self.repository.stage_many(paths)',
         'self.repository.unstage_many(paths)', 'self.repository.discard_many(changes)',
@@ -248,7 +248,7 @@ def main() -> int:
         'self._run_mutation_background("Revert Commit"',
     ):
         if marker not in app_text:
-            fail(f"0.0.9 identity/conflict/recovery/multiselect contract missing: {marker}")
+            fail(f"0.1.0 identity/conflict/recovery/multiselect contract missing: {marker}")
     for marker in (
         'class GitIdentity:', 'def identity(', 'def set_identity(', 'def clear_local_identity(',
         'def stage_many(', 'def unstage_many(', 'def discard_many(',
@@ -257,7 +257,30 @@ def main() -> int:
         'def commit_files(', 'def show_commit_file(', 'def restore_path(', 'def revert_commit(',
     ):
         if marker not in backend_text:
-            fail(f"0.0.9 backend contract missing: {marker}")
+            fail(f"0.1.0 backend contract missing: {marker}")
+
+
+    auth_text=(PROGRAM/"github_auth.py").read_text(encoding="utf-8")
+    for marker in (
+        'class RemoteAuthTarget:', 'def remote_auth_target(', 'def github_login_args(',
+        'def github_setup_git_args(', 'def github_status_args(', 'def github_logout_args(',
+        'def sanitize_auth_output(', 'def parse_github_status(', 'def is_remote_authentication_error(',
+    ):
+        if marker not in auth_text:
+            fail(f"0.1.0 GitHub authentication helper contract missing: {marker}")
+    for marker in (
+        'class RemoteAuthenticationDialog(QDialog)', 'QAction("Remote Authentication…", self)',
+        'QPushButton("Sign in with Browser", self)', 'QPushButton("Check Status", self)',
+        'QPushButton("Sign Out…", self)', 'QPushButton("Authenticate GitHub…", self)',
+        'env.insert("GH_PROMPT_DISABLED", "1")', 'github_setup_git_args(',
+        'Remote Authentication Required', 'Existing local commits and working files are unchanged',
+        '("GitHub CLI", self._github_cli_version_text())',
+    ):
+        if marker not in app_text:
+            fail(f"0.1.0 graphical remote-authentication contract missing: {marker}")
+    for forbidden in ('Open Git Shell', 'password_edit', 'token_edit'):
+        if forbidden in app_text:
+            fail(f"shell/secret-entry UI must not be part of 0.1.0: {forbidden}")
 
     desktop=(PROGRAM/"packaging/appimage/gitten.desktop").read_text(encoding="utf-8")
     for marker in ("Name=gitten", "Exec=gitten %f", "Icon=gitten", "StartupWMClass=gitten", f"X-AppImage-Version={EXPECTED_VERSION}"):
@@ -291,7 +314,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.0.9 release checks: PASS")
+    print("gitten 0.1.0 release checks: PASS")
     return 0
 
 if __name__ == "__main__":

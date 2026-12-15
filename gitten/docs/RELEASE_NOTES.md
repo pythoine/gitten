@@ -1,41 +1,31 @@
-# gitten 0.0.9 — Recovery, Conflicts, History & Identity
+# gitten 0.1.0 — Complete GUI MVP
 
-0.0.9 advances from exact issued gitten 0.0.8 (SHA-256 `259d0c50be43a15caee7ae68d94a72699c705b0ff95af09a1338be40c84c6886`).
+0.1.0 advances from exact issued gitten 0.0.9. It closes the blocking MVP gap exposed by real Push testing: remote authentication can now be managed graphically without opening a terminal.
 
-## Git identity
+## Graphical remote authentication
 
-- Adds **Repository → Git Identity…** for effective `user.name` / `user.email` inspection and source display.
-- Supports repository-local and global identity configuration through the system `git config` command; gitten does not edit Git configuration files directly.
-- Repository-local identity overrides can be removed to return to the global identity.
-- A commit rejected by Git for missing author identity now offers **Configure Identity…** and can retry the pending commit after a successful save.
+- Adds **Repository → Remote Authentication…** for configured remotes.
+- GitHub HTTPS/SSH remotes are recognised from their remote URL.
+- **Sign in with Browser** runs GitHub CLI directly through `QProcess`; no shell window is exposed.
+- Browser login uses GitHub CLI's web flow, then gitten runs GitHub CLI's Git credential-helper setup for that host.
+- **Check Status** and **Sign Out…** are available graphically.
+- Clone exposes **Authenticate GitHub…** before cloning a private GitHub repository.
+- Common Fetch/Pull/Push/Clone authentication failures offer the graphical authentication workflow rather than dumping the user into a terminal.
+- After a successful repository-operation authentication, gitten can retry the failed network action.
 
-## Multi-select working changes
+## Security boundary
 
-- The Changes tree now uses extended selection.
-- Stage and Unstage operate on all eligible selected paths in one action.
-- Discard supports a safely eligible multi-selection with one confirmation and a batch path summary.
-- Individual hunk operations remain deliberately single-file/single-hunk.
+- gitten never asks for, reads, logs or stores a GitHub password, personal access token or SSH private key.
+- Authentication secrets remain owned by GitHub CLI / its credential storage and the normal Git credential-helper chain.
+- Authentication activity shown in the dialog is sanitised; token lines are hidden.
+- The Git author name/email dialog is renamed **Git Author Identity…** and explicitly distinguishes commit authorship from remote authentication.
 
-## Conflict workflow
+## Runtime and UX
 
-- **Resolve Conflict…** opens a conflict inspector for one selected conflict.
-- The inspector exposes Git's Base / Ours / Theirs stages plus the current working file without attempting an automatic merge.
-- The edited working file can be staged as resolved.
-- Supported in-progress merge/cherry-pick/revert/rebase states can be continued or confirmation-aborted through system Git.
+- Runtime reports GitHub CLI availability and executable path.
+- Existing local commits are explicitly described as safe when a remote network operation fails authentication.
+- GitHub authentication remains provider-specific; non-GitHub remotes continue using their existing Git credential mechanisms without invented provider behaviour.
 
-## History and recovery
+## MVP boundary
 
-- History now lists files changed by the selected commit.
-- Selecting a historical file shows its commit-specific patch.
-- **Restore File…** writes the selected historical version into the working tree without committing it automatically.
-- **Revert Commit…** uses `git revert --no-edit` to create a new history-preserving inverse commit; no hard reset is introduced.
-
-## Responsiveness
-
-- Status refresh, diff generation and history/detail loading have worker-thread paths so read-heavy local Git calls no longer need to block the GUI thread.
-- Restore and Revert execute through the same bounded local-worker mechanism.
-- Existing network Clone/Fetch/Pull/Push continues to use `QProcess`.
-
-## Scope boundaries
-
-0.0.9 does not add interactive rebase, general merge creation UI, cherry-pick initiation, stash management, force push, remote-branch deletion, submodules, worktrees, GitHub APIs, mounted-drive behavior or automatic commits.
+0.1.0 completes the supported everyday GUI lifecycle: clone/init, remotes, author identity, remote authentication for GitHub, changes/hunks, commit, branches/upstreams, Fetch/Pull/Push, conflict handling, history restore/revert and multi-select. Advanced rebase/stash/submodules/worktrees and provider collaboration APIs remain outside MVP.

@@ -1,7 +1,7 @@
 {
   "id": "gitten",
   "name": "gitten",
-  "version": "0.0.9",
+  "version": "0.1.0",
   "publisher_id": "brunonlinespace",
   "portable_command": [
     "main.py"

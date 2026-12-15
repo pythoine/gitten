@@ -17,6 +17,7 @@ gitten is a small, focused PyQt6 desktop client for everyday Git work.
 - Rich commit history with changed-file inspection, restore-from-history and confirmation-gated revert.
 - Inspect conflicts (base / ours / theirs), stage resolved files, and continue/abort supported in-progress Git operations.
 - Fetch, pull (`--ff-only`) and push using the system `git` executable.
+- Graphical GitHub remote authentication: browser sign-in, status and sign-out through GitHub CLI, with Git credential-helper setup handled from gitten rather than a shell.
 - Automatic debounced working-tree monitoring plus manual full Refresh.
 - Application-owned Dark, Light and System themes across supported runtimes.
 - Recent-repository persistence.
@@ -25,7 +26,7 @@ gitten is a small, focused PyQt6 desktop client for everyday Git work.
 ## Help and learning
 
 - **Help → Git Terminology…** opens a retained modeless, floating reference window with search, category filtering and plain-language Git explanations mapped to gitten.
-- **Help → Runtime…** reports the live application runtime, Python, PyQt6, Qt, Git version/path, Python executable, platform and preferences path.
+- **Help → Runtime…** reports the live application runtime, Python, PyQt6, Qt, Git and GitHub CLI availability, Python executable, platform and preferences path.
 - **About gitten** uses the compact family About layout with the official logo, title/version/description/project information, Built on line, runtime and GPL notice.
 
 ## Identity
@@ -36,7 +37,7 @@ The official logo is the approved dark roundel with subtle Git branch/node and p
 
 ## Design boundary
 
-gitten deliberately uses the system Git CLI instead of embedding a second Git implementation. Advanced interactive rebase, bisect, submodules, reflog surgery, automatic merge-conflict editing and hosting-provider APIs remain outside the current lightweight scope.
+gitten deliberately uses the system Git CLI instead of embedding a second Git implementation. GitHub browser authentication is delegated to GitHub CLI and the normal Git credential-helper chain; gitten never stores passwords or tokens. Advanced interactive rebase, bisect, submodules, reflog surgery and automatic merge-conflict editing remain outside the current lightweight scope.
 
 The source follows the common Pythoine application contract with root `main.py`, `suite-pythoine-component.json`, `README.md`, `LICENSE`, one dependency declaration and the `gitten/` program package. gitten is GPLv3-or-later.
 
@@ -45,6 +46,7 @@ The source follows the common Pythoine application contract with root `main.py`,
 - Python 3
 - PyQt6 6.6+
 - Git available on `PATH`
+- GitHub CLI (`gh`) available on `PATH` for GitHub browser authentication managed through gitten
 
 Run:
 
@@ -58,4 +60,4 @@ When that file does not yet exist, gitten can read the former `gitten-pad/gitten
 
 ## Release
 
-Current release: **0.0.9**
+Current release: **0.1.0**
