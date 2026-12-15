@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.brunonlinespace.gitten</id>
+  <name>gitten</name>
+  <summary>Small, focused desktop Git client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>gitten provides a compact graphical workflow for repository status, diffs, staging, commits, branches, history, fetch, pull and push.</p>
+  </description>
+  <launchable type="desktop-id">gitten.desktop</launchable>
+  <provides><binary>gitten</binary></provides>
+  <categories><category>Development</category><category>RevisionControl</category></categories>
+  <releases><release version="0.0.9" date="2026-12-15"/></releases>
+</component>

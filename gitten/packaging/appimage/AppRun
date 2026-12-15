@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+APPDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export APPDIR
+BUNDLE="$APPDIR/usr/lib/gitten"
+EXECUTABLE="$BUNDLE/gitten"
+export PYTHONNOUSERSITE=1
+
+
+if [ -z "${QT_PLUGIN_PATH:-}" ]; then
+    for candidate in "$BUNDLE/_internal/PyQt6/Qt6/plugins" "$BUNDLE/PyQt6/Qt6/plugins"; do
+        if [ -d "$candidate" ]; then export QT_PLUGIN_PATH="$candidate"; break; fi
+    done
+fi
+exec "$EXECUTABLE" "$@"

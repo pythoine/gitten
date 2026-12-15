@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=gitten
+GenericName=Git Repository Client
+Comment=Small, focused desktop client for everyday Git work
+Exec=gitten %f
+Icon=gitten
+Terminal=false
+Categories=Development;RevisionControl;
+Keywords=Git;Version Control;Repository;Commit;Diff;Branch;
+StartupNotify=true
+StartupWMClass=gitten
+X-AppImage-Version=0.0.9

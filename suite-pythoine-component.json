@@ -1,0 +1,21 @@
+{
+  "id": "gitten",
+  "name": "gitten",
+  "version": "0.0.9",
+  "publisher_id": "brunonlinespace",
+  "portable_command": [
+    "main.py"
+  ],
+  "icon": "gitten/assets/icons/gitten.png",
+  "description": "Small, focused desktop Git client for everyday Git work",
+  "repository": "https://github.com/pythoine/gitten",
+  "desktop_id": "gitten",
+  "appstream_id": "io.github.brunonlinespace.gitten",
+  "component_kind": "extension",
+  "capabilities": {
+    "routing": false,
+    "open": false,
+    "create": false
+  },
+  "extensions": []
+}
