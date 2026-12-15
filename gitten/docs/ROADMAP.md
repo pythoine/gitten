@@ -16,3 +16,4 @@
 ## Post-MVP candidates
 
 Advanced interactive rebase, stash management, tags/releases, submodules, worktrees and richer provider collaboration features may be considered separately. Mounted-drive/GitHub Drive work is not part of this roadmap.
+- **gitten 0.1.1** — Public README alignment with the established Pythoine public-documentation structure; no Git workflow expansion.

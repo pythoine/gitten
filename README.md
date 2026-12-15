@@ -1,63 +1,323 @@
+<p align="center">
+  <a href="https://github.com/pythoine/gitten">
+    <img
+      src="gitten/assets/icons/gitten.png"
+      alt="gitten"
+      width="256"
+    >
+  </a>
+</p>
+
 # gitten
 
-gitten is a small, focused PyQt6 desktop client for everyday Git work.
+**Friendly. Fast. Focused.**
 
-## Core scope
+gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-- Open an existing repository, initialize one, or clone an existing repository into a chosen local destination.
-- Inspect, add, edit and remove repository remotes without editing `.git/config` manually.
-- Categorized **Staged**, **Changes**, **Untracked**, and **Conflicts** views.
-- Palette-aware textual diff preview with individual hunk navigation.
-- Multi-select and stage / unstage multiple files at once, or stage / unstage individual textual hunks; stage all / unstage all.
-- Confirmation-gated single or multi-selection discard of working-tree or untracked changes.
-- Commit staged changes with a message, with graphical Git author identity management when name/email are missing.
-- Local and remote-tracking branch inspection with explicit upstream and ahead/behind state.
-- Create, switch, rename and safely delete local branches.
-- Set/remove upstreams and publish a new branch with an explicit first-push workflow.
-- Rich commit history with changed-file inspection, restore-from-history and confirmation-gated revert.
-- Inspect conflicts (base / ours / theirs), stage resolved files, and continue/abort supported in-progress Git operations.
-- Fetch, pull (`--ff-only`) and push using the system `git` executable.
-- Graphical GitHub remote authentication: browser sign-in, status and sign-out through GitHub CLI, with Git credential-helper setup handled from gitten rather than a shell.
-- Automatic debounced working-tree monitoring plus manual full Refresh.
-- Application-owned Dark, Light and System themes across supported runtimes.
-- Recent-repository persistence.
-- Portable source launch and generic freezing/AppImage-oriented packaging.
+Current release: **0.1.1**
 
-## Help and learning
+Repository: <https://github.com/pythoine/gitten>
 
-- **Help → Git Terminology…** opens a retained modeless, floating reference window with search, category filtering and plain-language Git explanations mapped to gitten.
-- **Help → Runtime…** reports the live application runtime, Python, PyQt6, Qt, Git and GitHub CLI availability, Python executable, platform and preferences path.
-- **About gitten** uses the compact family About layout with the official logo, title/version/description/project information, Built on line, runtime and GPL notice.
+Publisher: **brunonlinespace**
 
-## Identity
+## What gitten is
 
-The product identity is **gitten**. The executable, Python package, desktop entry, AppStream identity, icon names, AppImage layout and preferences path use `gitten`.
+gitten is designed for people who want the everyday Git workflow available through a direct desktop interface without replacing Git itself with a second implementation.
 
-The official logo is the approved dark roundel with subtle Git branch/node and paw-print motifs, a refined brown tabby kitten, and a straight serif `.gitten` wordmark. The area outside the roundel is transparent; the artwork uses no shadow, reflection, blur or glow.
+Repositories remain ordinary Git repositories on disk. gitten opens, initializes, or clones them, reads their real Git state, and delegates repository operations to the system `git` executable. It does not introduce a private repository format or copy source files into an application database.
 
-## Design boundary
+The normal supported workflow can be completed graphically: inspect changes, stage files or individual textual hunks, commit, manage remotes and branches, Fetch, Pull, Push, inspect conflicts and history, restore earlier file contents, and authenticate an HTTPS GitHub remote through GitHub CLI when that integration is available.
 
-gitten deliberately uses the system Git CLI instead of embedding a second Git implementation. GitHub browser authentication is delegated to GitHub CLI and the normal Git credential-helper chain; gitten never stores passwords or tokens. Advanced interactive rebase, bisect, submodules, reflog surgery and automatic merge-conflict editing remain outside the current lightweight scope.
+## Highlights
 
-The source follows the common Pythoine application contract with root `main.py`, `suite-pythoine-component.json`, `README.md`, `LICENSE`, one dependency declaration and the `gitten/` program package. gitten is GPLv3-or-later.
+- Open an existing Git repository, **initialize** a local repository, or **clone** into a chosen destination.
+- Recent-repository history with direct reopening.
+- Repository remotes with **Fetch URL / Push URL** inspection plus Add, Edit, and Remove controls.
+- **Staged, Changes, Untracked, and Conflicts** working-tree groups.
+- Multi-select Stage, Unstage, and confirmation-gated eligible Discard operations.
+- Palette-aware textual diff view with **individual hunk navigation**.
+- Stage or unstage an individual textual hunk without rewriting the working file.
+- Automatic debounced working-tree monitoring plus manual **Refresh**.
+- Commit staged changes with graphical **Git Author Identity** management for repository or global name/email configuration.
+- Local and remote-tracking branch inspection with upstream and ahead/behind state.
+- Create, switch, rename, and safely delete local branches.
+- Explicit first-push workflow for publishing a branch and setting its upstream.
+- Conservative **Pull using `--ff-only`** and ordinary non-force Push.
+- Graphical GitHub HTTPS authentication through **GitHub CLI** with browser sign-in, status, sign-out, and Git credential-helper setup.
+- Conflict inspection with Base / Ours / Theirs views, resolved-file staging, and supported Continue / Abort actions.
+- Commit history with changed-file inspection, historical file viewing, **Restore File**, and confirmation-gated **Revert Commit**.
+- Application-owned **Dark, Light, and System** themes.
+- Searchable **Git Terminology** reference, Keyboard Shortcuts, Runtime diagnostics, Git version information, GitHub and project information.
+- No embedded Git library and no Gitten-owned password, token, or private-key store.
 
-## Requirements
+## Interface
 
-- Python 3
-- PyQt6 6.6+
-- Git available on `PATH`
-- GitHub CLI (`gh`) available on `PATH` for GitHub browser authentication managed through gitten
+gitten keeps its command structure compact:
 
-Run:
+**File · Repository · Changes · View · Help**
 
-```bash
-python3 main.py
-python3 main.py /path/to/repository
+The main window combines repository status, branch selection, working changes, history, diff/review information, and the commit controls in one workspace. The fixed Repository toolbar provides the most common repository-wide actions: **Open Repository, Refresh, Fetch, Pull, and Push**.
+
+### File
+
+File provides:
+
+- **Open Repository…**
+- **Clone Repository…**
+- **Initialize Repository…**
+- **Recent Repositories**
+- **Open Repository Folder**
+- **Refresh**
+- **Exit**
+
+Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository.
+
+### Repository
+
+Repository provides the network and repository-configuration controls:
+
+- **Fetch**
+- **Pull**
+- **Push**
+- **Remotes…**
+- **Branches…**
+- **Git Author Identity…**
+- **Remote Authentication…**
+
+Remote and branch configuration is performed through Git commands rather than by directly rewriting `.git/config`.
+
+### Changes
+
+Changes mirrors the active working-tree selection:
+
+- **Stage**
+- **Unstage**
+- **Discard…**
+- **Resolve Conflict…**
+- **Stage Hunk**
+- **Unstage Hunk**
+- **Stage All**
+- **Unstage All**
+
+The Changes tree supports multi-selection. Whole-file actions can therefore be applied to several eligible paths together, while hunk operations remain deliberately tied to one textual diff/hunk at a time.
+
+### View
+
+**View → Theme** provides:
+
+- Dark
+- Light
+- System
+
+Themes are application-owned and are available independently of packaging format.
+
+### Help
+
+Help provides:
+
+- **Keyboard Shortcuts**
+- **Git Terminology…**
+- **Git Version**
+- **Runtime…**
+- **About gitten**
+
+Git Terminology is a retained, searchable reference that explains Git terms in plain language and relates them to the corresponding gitten workflow.
+
+## Changes and staging
+
+gitten reads the working tree into four practical groups: **Staged**, **Changes**, **Untracked**, and **Conflicts**.
+
+Selecting one changed path shows the applicable textual diff. Multiple paths can be selected together for whole-file Stage, Unstage, or eligible Discard actions. Destructive discard remains confirmation-gated, and conflicted paths are not passed through the ordinary discard workflow.
+
+Tracked textual modifications can expose individual Git-generated hunks. **Stage Hunk** applies only the selected working-tree hunk to the index; **Unstage Hunk** removes only the selected staged hunk from the index. These operations do not rewrite the working file.
+
+Binary, untracked, conflicted, or otherwise unsuitable changes continue to use whole-file actions rather than pretending that a textual hunk exists.
+
+## Commits and Git author identity
+
+The commit row accepts a commit message and commits the currently staged changes. Pressing Enter while the commit-message field has focus also commits staged changes.
+
+Git requires an author name and email address for commits. **Repository → Git Author Identity…** shows the effective identity and its source, and can configure either:
+
+- the current repository; or
+- the global Git user identity.
+
+Repository-local overrides can be removed to return to the global identity. gitten uses `git config` for these operations rather than editing Git configuration files directly.
+
+Author identity is separate from remote authentication: a successful local commit does not automatically publish anything to a remote server.
+
+## Remotes, branches, and upstreams
+
+**Repository → Remotes…** lists configured remotes with their Fetch and Push URLs. Remotes can be added, edited, or removed without assuming that a repository must use a remote named `origin`.
+
+**Repository → Branches…** separates local and remote-tracking branches. Local branches show their upstream and ahead/behind state where available.
+
+The branch workflow supports:
+
+- creating a branch from current HEAD, another local branch, or a remote-tracking branch;
+- switching local branches;
+- renaming local branches;
+- safe local branch deletion using Git's non-force deletion rules;
+- setting or removing an upstream;
+- publishing a new local branch to a selected remote and setting its upstream explicitly.
+
+Remote-tracking branches are never presented as ordinary local branches or silently checked out into detached HEAD state.
+
+## Fetch, Pull, and Push
+
+Fetch updates the repository's remote-tracking information and refreshes branch/upstream state.
+
+Pull deliberately uses:
+
+```text
+git pull --ff-only
 ```
 
-Preferences on Linux are stored at `~/.config/brunonlinespace/gitten/gitten.json`.
-When that file does not yet exist, gitten can read the former `gitten-pad/gitten-pad.json` preference file, then the older `gittypad/gittypad.json` prototype file; subsequent saves use the new gitten path.
+so gitten does not silently create a merge commit when the local branch cannot be fast-forwarded.
 
-## Release
+Push uses the configured upstream when one exists. A local branch without an upstream opens the **Publish Branch** workflow so the destination remote and branch remain explicit.
 
-Current release: **0.1.0**
+gitten does not expose force-push controls in the current lightweight scope.
+
+## Remote authentication
+
+Git author identity and remote authentication are separate concerns.
+
+For HTTPS remotes hosted on GitHub, **Repository → Remote Authentication…** provides graphical browser authentication when GitHub CLI (`gh`) is available. gitten can:
+
+- identify the selected GitHub remote;
+- check GitHub CLI authentication status;
+- start browser-based sign-in;
+- configure Git to use the authenticated GitHub CLI credential helper;
+- show the active account where available;
+- sign out through the same graphical workflow.
+
+gitten invokes GitHub CLI directly with argument arrays and does not expose or store the resulting password, token, or private key itself.
+
+Other Git hosts continue to use the host system Git credential mechanisms.
+
+## Conflicts and recovery
+
+Conflicted paths are shown separately from ordinary working-tree changes.
+
+**Resolve Conflict…** can inspect the Git conflict stages where available:
+
+- Base
+- Ours
+- Theirs
+- the current working file
+
+Resolution remains normal Git resolution: edit the working file as required, then **Stage as Resolved**. gitten does not automatically choose or merge conflicting content.
+
+For supported in-progress Git states, the conflict workflow can Continue or confirmation-gated Abort the current merge, cherry-pick, revert, or rebase operation using Git's own commands.
+
+## History
+
+History lists recent commits with their subject, author, and date. Selecting a commit shows its details and changed files.
+
+A historical file can be inspected directly. **Restore File…** restores that file's contents to the working tree without creating a commit automatically. **Revert Commit…** uses Git revert semantics to create a new commit that reverses the selected commit.
+
+Restore and Revert are therefore intentionally different operations; gitten does not use a destructive hard reset as a shortcut for either workflow.
+
+## Appearance
+
+gitten provides application-owned **Dark, Light, and System** themes.
+
+System clears application QSS and follows the active host Qt appearance. Dark and Light use the styles bundled with gitten itself. Theme resources are part of the application source rather than an AppImage-specific wrapper or external theme directory.
+
+The official gitten artwork is the dark roundel with Git branch/node and paw-print motifs, a brown tabby kitten, and the serif `.gitten` wordmark.
+
+## Useful keyboard shortcuts
+
+| Command | Shortcut |
+| --- | --- |
+| Open Repository… | `Ctrl+O` |
+| Refresh | `F5` |
+| Exit | `Ctrl+Q` |
+| Commit staged changes when the commit-message field has focus | `Enter` |
+| Open a changed file with the desktop default application | Double-click changed file |
+
+**Help → Keyboard Shortcuts** provides the live shortcut reference.
+
+## Running from source
+
+gitten requires **Python 3**, **PyQt6**, and the host **Git** executable.
+
+Install the declared Python runtime dependency from the extracted source root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Run gitten through the canonical source entry point:
+
+```bash
+python main.py
+```
+
+A repository or a path inside one can be supplied directly:
+
+```bash
+python main.py /path/to/repository
+```
+
+The Linux Portable helper can also be used:
+
+```bash
+sh gitten/portable/run-gitten.sh
+```
+
+To report the application version without importing PyQt6 or starting the GUI:
+
+```bash
+python3 -S main.py --version
+```
+
+GitHub CLI (`gh`) is optional for ordinary local Git use, but is required for gitten's built-in graphical GitHub browser-authentication workflow.
+
+## Configuration
+
+On Linux, gitten stores its preferences at:
+
+```text
+~/.config/brunonlinespace/gitten/gitten.json
+```
+
+Preferences include the most recently opened repository, recent repositories, and the selected application theme.
+
+When no current gitten configuration exists, the application can import the former Gitten Pad configuration and then the older Gittypad prototype configuration. Subsequent saves use the current gitten path; the legacy configuration files are not rewritten as part of normal migration.
+
+## Documentation
+
+Technical release, QA, porting, roadmap, and build documentation is retained under `gitten/docs/`.
+
+The source integrity manifest is stored at:
+
+```text
+gitten/SOURCE_MANIFEST.sha256
+```
+
+## Scope
+
+gitten is a **focused desktop client for everyday Git repository work**. It deliberately uses the host Git executable rather than embedding a second Git implementation.
+
+The current lightweight scope does not provide a graphical commit topology, interactive rebase editor, bisect interface, submodule/worktree management, reflog surgery, force-push controls, provider Issues / Pull Requests / Actions integration, or automatic merge-conflict editing.
+
+These boundaries keep the application centred on routine repository work while leaving Git itself authoritative underneath.
+
+## License
+
+gitten is licensed under the **GNU General Public License v3.0 or later**.
+
+See `LICENSE` for the complete license text.
+
+## Links
+
+- gitten: <https://github.com/pythoine/gitten>
+- Issues: <https://github.com/pythoine/gitten/issues>
+- Suite Pythoine: <https://github.com/pythoine/suite>
+- Publisher: <https://github.com/brunonlinespace/>
+
+Copyright © 2026 Bruno Machado.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.1.0."""
+"""Static source-release checks for gitten 0.1.1."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.1.0"
+EXPECTED_VERSION = "0.1.1"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -248,7 +248,7 @@ def main() -> int:
         'self._run_mutation_background("Revert Commit"',
     ):
         if marker not in app_text:
-            fail(f"0.1.0 identity/conflict/recovery/multiselect contract missing: {marker}")
+            fail(f"0.1.1 identity/conflict/recovery/multiselect contract missing: {marker}")
     for marker in (
         'class GitIdentity:', 'def identity(', 'def set_identity(', 'def clear_local_identity(',
         'def stage_many(', 'def unstage_many(', 'def discard_many(',
@@ -257,7 +257,7 @@ def main() -> int:
         'def commit_files(', 'def show_commit_file(', 'def restore_path(', 'def revert_commit(',
     ):
         if marker not in backend_text:
-            fail(f"0.1.0 backend contract missing: {marker}")
+            fail(f"0.1.1 backend contract missing: {marker}")
 
 
     auth_text=(PROGRAM/"github_auth.py").read_text(encoding="utf-8")
@@ -267,7 +267,7 @@ def main() -> int:
         'def sanitize_auth_output(', 'def parse_github_status(', 'def is_remote_authentication_error(',
     ):
         if marker not in auth_text:
-            fail(f"0.1.0 GitHub authentication helper contract missing: {marker}")
+            fail(f"0.1.1 GitHub authentication helper contract missing: {marker}")
     for marker in (
         'class RemoteAuthenticationDialog(QDialog)', 'QAction("Remote Authentication…", self)',
         'QPushButton("Sign in with Browser", self)', 'QPushButton("Check Status", self)',
@@ -277,10 +277,10 @@ def main() -> int:
         '("GitHub CLI", self._github_cli_version_text())',
     ):
         if marker not in app_text:
-            fail(f"0.1.0 graphical remote-authentication contract missing: {marker}")
+            fail(f"0.1.1 graphical remote-authentication contract missing: {marker}")
     for forbidden in ('Open Git Shell', 'password_edit', 'token_edit'):
         if forbidden in app_text:
-            fail(f"shell/secret-entry UI must not be part of 0.1.0: {forbidden}")
+            fail(f"shell/secret-entry UI must not be part of 0.1.1: {forbidden}")
 
     desktop=(PROGRAM/"packaging/appimage/gitten.desktop").read_text(encoding="utf-8")
     for marker in ("Name=gitten", "Exec=gitten %f", "Icon=gitten", "StartupWMClass=gitten", f"X-AppImage-Version={EXPECTED_VERSION}"):
@@ -314,7 +314,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.1.0 release checks: PASS")
+    print("gitten 0.1.1 release checks: PASS")
     return 0
 
 if __name__ == "__main__":
