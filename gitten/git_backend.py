@@ -15,6 +15,10 @@ class GitError(RuntimeError):
     """A Git command could not be completed."""
 
 
+class NotGitRepositoryError(GitError):
+    """Git confirmed the selected path is not within a repository."""
+
+
 @dataclass(frozen=True, slots=True)
 class Change:
     path: str
@@ -149,6 +153,8 @@ class GitRepository:
         working_directory = candidate.parent if candidate.is_file() else candidate
         proc = subprocess.run(
             [git, "-C", str(working_directory), "rev-parse", "--show-toplevel"],
+            # Stable diagnostic for distinguishing a plain directory from other Git failures.
+            env={**os.environ, "LC_ALL": "C"},
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -159,6 +165,8 @@ class GitRepository:
         )
         if proc.returncode != 0:
             message = proc.stderr.strip() or "The selected folder is not inside a Git repository."
+            if message.startswith("fatal: not a git repository"):
+                raise NotGitRepositoryError(message)
             raise GitError(message)
         return Path(proc.stdout.strip()).resolve()
 
@@ -170,7 +178,7 @@ class GitRepository:
         root = Path(path).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(
-            [git, "-C", str(root), "init"],
+            [git, "-C", str(root), "init", "--initial-branch=main"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

@@ -15,7 +15,7 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_plain_numeric_version_identity(self) -> None:
         init_text = INIT.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "0.1.1"', init_text)
+        self.assertIn('APP_VERSION = "0.2.0"', init_text)
         self.assertNotIn("RELEASE_LABEL", init_text)
         self.assertNotIn("RELEASE_LABEL", self.text)
 
@@ -33,8 +33,54 @@ class HelpUiStaticTests(unittest.TestCase):
         for label in ('("Python", platform.python_version())', '("PyQt6", PYQT_VERSION_STR)', '("Qt", QT_VERSION_STR)', '("Git executable", git_path)', '("Preferences", str(self.runtime_paths.config_path))'):
             self.assertIn(label, self.text)
 
+    def test_019_action_corrective(self) -> None:
+        self.assertIn('self.clone_action.setShortcut(QKeySequence("Ctrl+Shift+D"))', self.text)
+        self.assertIn('self.open_folder_action.setShortcut(QKeySequence("Ctrl+Shift+O"))', self.text)
+        self.assertIn('self.clone_action.triggered.connect(self.clone_repository)', self.text)
+        self.assertIn('self.open_folder_action.triggered.connect(self.open_repository_folder)', self.text)
+        self.assertNotIn('git_version_action', self.text)
+        self.assertNotIn('def show_git_version(', self.text)
+        self.assertIn('help_menu.addAction(self.runtime_action)', self.text)
+        self.assertIn('("Git Version", self._git_version_text())', self.text)
+        self.assertEqual(self.text.count('QKeySequence("Ctrl+Shift+O")'), 1)
+        self.assertEqual(self.text.count('QKeySequence("Ctrl+Shift+D")'), 1)
+
+    def test_020_exact_help_menu_and_actions(self) -> None:
+        expected = [
+            "help_menu.addAction(self.documentation_action)",
+            "help_menu.addSeparator()",
+            "help_menu.addAction(self.terminology_action)",
+            "help_menu.addAction(self.shortcuts_action)",
+            "help_menu.addSeparator()",
+            "help_menu.addAction(self.github_action)",
+            "help_menu.addAction(self.issue_action)",
+            "help_menu.addSeparator()",
+            "help_menu.addAction(self.runtime_action)",
+            "help_menu.addAction(self.about_action)",
+        ]
+        body = self.text.split('help_menu = self.menuBar().addMenu("&Help")', 1)[1].split(
+            '    def _build_toolbar', 1)[0]
+        self.assertEqual([line.strip() for line in body.splitlines() if line.strip()], expected)
+        for marker in (
+            'self.documentation_action = QAction("Documentation", self)',
+            'self.documentation_action.setShortcut(QKeySequence("F1"))',
+            'self.documentation_action.triggered.connect(self.open_documentation)',
+            'self.terminology_action.setShortcut(QKeySequence("Shift+F1"))',
+            'self.terminology_action.triggered.connect(self.show_terminology)',
+            'self.shortcuts_action.setShortcut(QKeySequence("Ctrl+Shift+/"))',
+            'self.github_action = QAction("GitHub Repository", self)',
+            'QUrl("https://github.com/pythoine/gitten")',
+            'self.issue_action = QAction("Raise an Issue", self)',
+            'QUrl("https://github.com/pythoine/gitten/issues/new")',
+            'readme = self.runtime_paths.documentation_path',
+            'QDesktopServices.openUrl(QUrl.fromLocalFile(str(readme)))',
+        ):
+            self.assertIn(marker, self.text)
+        self.assertEqual(self.text.count('QKeySequence("F1")'), 1)
+        self.assertEqual(self.text.count('QKeySequence("Shift+F1")'), 1)
+
     def test_about_family_geometry_and_content(self) -> None:
-        for marker in ("dialog.setMinimumWidth(390)", "layout.setContentsMargins(24, 22, 24, 18)", "layout.setSpacing(10)", "112,", "QDialogButtonBox.StandardButton.Ok", "Built on Python"):
+        for marker in ("dialog.setMinimumWidth(390)", "layout.setContentsMargins(24, 22, 24, 18)", "layout.setSpacing(10)", "112,", "QDialogButtonBox.StandardButton.Ok", "Built with Python and PyQt6.", "Friendly. Fast. Focused."):
             self.assertIn(marker, self.text)
         self.assertIn("https://github.com/pythoine/gitten", self.text)
         self.assertNotIn("https://github.com/brunonlinespace/gitten", self.text)
@@ -59,7 +105,7 @@ class HelpUiStaticTests(unittest.TestCase):
             self.assertIn(marker, self.text)
 
     def test_initialize_offers_remote_without_automatic_git_mutation(self) -> None:
-        self.assertIn('prompt.setText("Repository initialized successfully.")', self.text)
+        self.assertIn('prompt.setText("Repository initialised successfully.")', self.text)
         self.assertIn('prompt.addButton("Add Remote…", QMessageBox.ButtonRole.AcceptRole)', self.text)
         self.assertNotIn('"push", "--set-upstream"', self.text)
 
@@ -69,8 +115,9 @@ class HelpUiStaticTests(unittest.TestCase):
             'class PublishBranchDialog(QDialog)',
             'class NewBranchDialog(QDialog)',
             '["Branch", "Upstream", "Status"]',
-            'QPushButton("Set Upstream…", self)',
-            'QPushButton("Remove Upstream", self)',
+            'QPushButton("Upstream…", self)',
+            'self.upstream_menu.addAction("Set Upstream…")',
+            'self.upstream_menu.addAction("Remove Upstream")',
             'repo.branch_infos()',
             'repo.remote_branches()',
             'GitRepository.first_push_args',
@@ -78,6 +125,17 @@ class HelpUiStaticTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.text)
 
+
+    def test_017_requested_interface_changes(self) -> None:
+        branch = self.text.split('class BranchDialog(QDialog):', 1)[1].split('class GitTerminologyDialog', 1)[0]
+        constructor = branch.split('    def selected(', 1)[0]
+        self.assertNotIn('QPushButton("Refresh", self)', constructor)
+        self.assertIn('row.addWidget(buttons)', constructor)
+        self.assertNotIn('layout.addWidget(buttons)', constructor)
+        self.assertIn('self.upstream_button.setMenu(self.upstream_menu)', constructor)
+        self.assertIn('self.previous_repository_action.setShortcut(QKeySequence("Ctrl+Up"))', self.text)
+        self.assertIn('self.next_repository_action.setShortcut(QKeySequence("Ctrl+Down"))', self.text)
+        self.assertIn('("Git Version", self._git_version_text())', self.text)
 
     def test_working_changes_and_theme_contract(self) -> None:
         for marker in (
@@ -140,6 +198,130 @@ class HelpUiStaticTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.text)
         for forbidden in ('Open Git Shell', 'gh auth login"', 'password_edit', 'token_edit'):
+            self.assertNotIn(forbidden, self.text)
+
+
+    def test_uiux_refinement_contract(self) -> None:
+        for marker in (
+            'self.central_stack = QStackedWidget(self)',
+            'QPushButton("Open Repository…", self.start_page)',
+            'self.start_recent = QListWidget(recent_panel)',
+            'self.start_repositories = QListWidget(repositories_panel)',
+            'self.repo_path_label = QLabel("", repo_identity)',
+            'self.brand_logo = QLabel(brand_widget)',
+            'self.commit_message.textChanged.connect(self._update_commit_state)',
+            'self.hunk_controls.setVisible(bool(count))',
+            'QPushButton("Remove Repository Override", self)',
+            '1  Inspect versions   →   2  Edit the Working File   →   3  Stage as Resolved',
+            'QAction("Keyboard Shortcuts", self)',
+            'self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")',
+            'splitter.addWidget(changes_page)',
+            'splitter.addWidget(diff_page)',
+            'splitter.addWidget(history_page)',
+            'QLabel("History", history_page)',
+            'QLabel("Changes", changes_page)',
+            'QKeySequence("Ctrl+1")',
+            'QKeySequence("Ctrl+2")',
+            'QKeySequence("Ctrl+3")',
+            'QKeySequence("Ctrl+Shift+/")',
+        ):
+            self.assertIn(marker, self.text)
+        self.assertNotIn('self.left_tabs = QTabWidget', self.text)
+        toolbar = self.text.split('    def _build_toolbar(self) -> None:', 1)[1].split('    def _rebuild_recent_menu(self) -> None:', 1)[0]
+        self.assertNotIn('addSeparator()', toolbar)
+        self.assertIn('spring.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)', toolbar)
+
+    def test_016_targeted_repository_ui_corrective(self) -> None:
+        for marker in (
+            'self.exit_action = QAction("Exit", self)',
+            'self.manage_repositories_action.setShortcut(QKeySequence("Ctrl+R"))',
+            'self.repository_action_group = QActionGroup(self)',
+            'self.repository_action_group.setExclusive(True)',
+            'self.repository_action_group.addAction(action)',
+            'brand_layout.addWidget(self.brand_logo)',
+        ):
+            self.assertIn(marker, self.text)
+        self.assertNotIn('Ctrl+Alt+O', self.text)
+        self.assertNotIn('brand_name = QLabel("gitten", brand_widget)', self.text)
+        self.assertIn('file_menu.addAction(self.refresh_action)\n        file_menu.addSeparator()\n        file_menu.addAction(self.exit_action)', self.text)
+
+    def test_registered_repositories_are_separate_from_recents(self) -> None:
+        for marker in (
+            'self.repository_registry = RepositoryRegistry()',
+            'class RepositoriesDialog(QDialog)',
+            'QAction("Manage Repositories…", self)',
+            'self.repositories_menu = file_menu.addMenu("Repositories")',
+            'self.recent_menu = file_menu.addMenu("Recent Repositories")',
+            'QPushButton("Register Repository…", self)',
+            'QPushButton("Rename Label…", self)',
+            'QPushButton("Relink Folder…", self)',
+            'QPushButton("Remove from gitten", self)',
+            '"The repository folder, Git history, and files will not be deleted."',
+            '"repositories": self.repository_registry.serialise()',
+        ):
+            self.assertIn(marker, self.text)
+
+    def test_nuxpad_help_dialog_conventions(self) -> None:
+        shortcuts = self.text.split('    def show_shortcuts(self) -> None:', 1)[1].split('    def show_terminology(self) -> None:', 1)[0]
+        for marker in (
+            'dialog.setObjectName("keyboardShortcutsDialog")',
+            'dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)',
+            'dialog.setModal(False)',
+            'dialog.resize(700, 560)',
+            'search.setPlaceholderText("Search commands or shortcuts")',
+            'search.setClearButtonEnabled(True)',
+            'category.setObjectName("keyboardShortcutsMenu")',
+            'category.addItems(["All", *catalog.keys()])',
+            'table = QTableWidget(len(rows), 2, dialog)',
+            'table.setAlternatingRowColors(True)',
+            'table.setHorizontalHeaderLabels(["Command", "Shortcut"])',
+            'shortcut_query_matches(query, shortcut_tokens_value)',
+            'rows.sort(key=lambda row: row[1].casefold())',
+            'QDialogButtonBox.StandardButton.Ok',
+            'dialog.show()',
+        ):
+            self.assertIn(marker, shortcuts)
+        self.assertNotIn('dialog.exec()', shortcuts)
+        about = self.text.split('    def show_about(self) -> None:', 1)[1].split('    def show_git_error', 1)[0]
+        for marker in (
+            'dialog.setModal(False)',
+            'dialog.setMinimumWidth(390)',
+            'layout.setContentsMargins(24, 22, 24, 18)',
+            '112,',
+            'Friendly. Fast. Focused.',
+            'Built with Python and PyQt6.',
+            '<b>Configuration:</b>',
+        ):
+            self.assertIn(marker, about)
+
+    def test_close_repository_is_non_destructive_session_action(self) -> None:
+        for marker in (
+            'QAction("Close Repository", self)',
+            'self.close_repository_action.triggered.connect(self.close_repository)',
+            'file_menu.addAction(self.close_repository_action)',
+            'def close_repository(self) -> None:',
+            'self.repository = None',
+            'self._rebuild_start_recent()',
+            'self._save_preferences()',
+        ):
+            self.assertIn(marker, self.text)
+        method = self.text.split('    def close_repository(self) -> None:', 1)[1].split('    def refresh_repository(self) -> None:', 1)[0]
+        for forbidden in ('shutil.rmtree', '.unlink(', 'os.remove(', 'git reset', 'git clean'):
+            self.assertNotIn(forbidden, method)
+
+    def test_012_restores_branches_and_remote_authentication_layouts(self) -> None:
+        for marker in (
+            'row = QHBoxLayout()',
+            'QPushButton("Check Status", self)',
+            'QPushButton("GitHub CLI Information", self)',
+        ):
+            self.assertIn(marker, self.text)
+        for forbidden in (
+            'primary_row = QHBoxLayout()',
+            'manage_row = QHBoxLayout()',
+            'self.details_button = QPushButton("Details ▸", self)',
+            'self.details_widget.setVisible(False)',
+        ):
             self.assertNotIn(forbidden, self.text)
 
     def test_blocking_read_work_uses_background_worker(self) -> None:

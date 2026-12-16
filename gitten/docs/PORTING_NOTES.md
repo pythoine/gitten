@@ -14,6 +14,8 @@ Network operations remain asynchronous `QProcess` work. The bounded local-worker
 
 ## Remote authentication
 
-0.1.0 adds an optional GitHub CLI runtime integration. GitHub CLI is discovered on `PATH`; gitten invokes it directly with argument arrays and never via a shell. Browser authentication, status, logout and `auth setup-git` are graphical workflows. No password/token/private-key store is added to gitten. Other Git hosts continue to use normal system-Git credential mechanisms.
+The 0.1.0 optional GitHub CLI integration remains authoritative. GitHub CLI is discovered on `PATH`; gitten invokes it directly with argument arrays and never via a shell. No password/token/private-key store is added to gitten.
 
-0.1.1 changes public documentation and release identity only; it adds no runtime, packaging, authentication or platform-porting requirement beyond the 0.1.0 architecture.
+## 0.1.4 repository UI
+
+The registered **Repositories** inventory is lightweight configuration only. Inactive paths must never be scanned/watched as a consequence of registration. Platform packaging must not replace the application-owned three-pane layout, Nuxpad-derived Help dialogs, title/version identity, or Repository register with target-specific alternatives.

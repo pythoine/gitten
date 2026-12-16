@@ -14,7 +14,7 @@
 
 gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-Current release: **0.1.1**
+Current release: **0.2.0**
 
 Repository: <https://github.com/pythoine/gitten>
 
@@ -32,6 +32,7 @@ The normal supported workflow can be completed graphically: inspect changes, sta
 
 - Open an existing Git repository, **initialize** a local repository, or **clone** into a chosen destination.
 - Recent-repository history with direct reopening.
+- A separate persistent **Repositories** register for named, curated repository folders, adapted from the Desk applications.
 - Repository remotes with **Fetch URL / Push URL** inspection plus Add, Edit, and Remove controls.
 - **Staged, Changes, Untracked, and Conflicts** working-tree groups.
 - Multi-select Stage, Unstage, and confirmation-gated eligible Discard operations.
@@ -56,21 +57,23 @@ gitten keeps its command structure compact:
 
 **File · Repository · Changes · View · Help**
 
-The main window combines repository status, branch selection, working changes, history, diff/review information, and the commit controls in one workspace. The fixed Repository toolbar provides the most common repository-wide actions: **Open Repository, Refresh, Fetch, Pull, and Push**.
+The main window combines repository status, branch selection, working changes, diff/review information, history, and the commit controls in one workspace. The working area uses three permanent horizontal panes — **Changes · Diff · History** — rather than hiding Changes and History behind tabs. The fixed Repository toolbar provides the most common repository-wide actions: **Open Repository, Refresh, Fetch, Pull, and Push**, with Fetch, Pull and Push aligned to the far right.
 
 ### File
 
 File provides:
 
+- **Initialise Repository…** — creates new repositories with the initial branch named `main`.
 - **Open Repository…**
 - **Clone Repository…**
-- **Initialize Repository…**
+- **Close Repository**
 - **Recent Repositories**
+- **Repositories**
 - **Open Repository Folder**
 - **Refresh**
 - **Exit**
 
-Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository.
+Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository. If Open Repository or Register Repository selects a plain, uninitialised folder, gitten displays the Git diagnostic and offers to initialise it; nothing is initialised unless you confirm. The Repositories menu uses mutually exclusive radio entries for the active repository. **Recent Repositories** is an automatic history of repositories you opened. **Repositories** is a separate persistent register. Opening, cloning or initialising a repository automatically registers it; use **Repositories → Manage Repositories… → Register Repository…** to register a folder without opening it. The manager saves each change immediately, and can also rename its display label, relink a moved folder, remove only the registration, or open a registered repository. Removing a registration never deletes the repository folder, Git history, or files. **Close Repository** closes only the current gitten session and returns to the start screen; it does not delete, move, or alter the repository.
 
 ### Repository
 
@@ -98,6 +101,7 @@ Changes mirrors the active working-tree selection:
 - **Unstage Hunk**
 - **Stage All**
 - **Unstage All**
+- **Commit Staged**
 
 The Changes tree supports multi-selection. Whole-file actions can therefore be applied to several eligible paths together, while hunk operations remain deliberately tied to one textual diff/hunk at a time.
 
@@ -109,16 +113,18 @@ The Changes tree supports multi-selection. Whole-file actions can therefore be a
 - Light
 - System
 
-Themes are application-owned and are available independently of packaging format.
+Themes are application-owned and are available independently of packaging format. View also provides **Focus Changes**, **Focus Diff**, and **Focus History** for direct keyboard navigation between the three permanent panes.
 
 ### Help
 
 Help provides:
 
-- **Keyboard Shortcuts**
+- **Documentation** — opens the local root README.md.
 - **Git Terminology…**
-- **Git Version**
-- **Runtime…**
+- **Keyboard Shortcuts**
+- **GitHub Repository**
+- **Raise an Issue**
+- **Runtime…** (includes Git Version)
 - **About gitten**
 
 Git Terminology is a retained, searchable reference that explains Git terms in plain language and relates them to the corresponding gitten workflow.
@@ -150,7 +156,7 @@ Author identity is separate from remote authentication: a successful local commi
 
 **Repository → Remotes…** lists configured remotes with their Fetch and Push URLs. Remotes can be added, edited, or removed without assuming that a repository must use a remote named `origin`.
 
-**Repository → Branches…** separates local and remote-tracking branches. Local branches show their upstream and ahead/behind state where available.
+**Repository → Branches…** separates local and remote-tracking branches. Local branches show their upstream and ahead/behind state where available. The Upstream… button offers Set Upstream… and Remove Upstream in one menu.
 
 The branch workflow supports:
 
@@ -232,12 +238,27 @@ The official gitten artwork is the dark roundel with Git branch/node and paw-pri
 | Command | Shortcut |
 | --- | --- |
 | Open Repository… | `Ctrl+O` |
+| Clone Repository… | `Ctrl+Shift+D` |
+| Open Repository Folder | `Ctrl+Shift+O` |
+| Initialise Repository… | `Ctrl+N` |
+| Close Repository | `Ctrl+W` |
+| Manage Repositories… | `Ctrl+R` |
+| Previous Repository | `Ctrl+Up` |
+| Next Repository | `Ctrl+Down` |
 | Refresh | `F5` |
+| Fetch | `Ctrl+Shift+F` |
+| Branches… | `Ctrl+B` |
+| Remotes… | `Ctrl+Shift+R` |
+| Commit Staged | `Ctrl+Enter` |
+| Focus Changes | `Ctrl+1` |
+| Focus Diff | `Ctrl+2` |
+| Focus History | `Ctrl+3` |
+| Documentation | `F1` |
+| Git Terminology… | `Shift+F1` |
+| Keyboard Shortcuts | `Ctrl+Shift+/` |
 | Exit | `Ctrl+Q` |
-| Commit staged changes when the commit-message field has focus | `Enter` |
-| Open a changed file with the desktop default application | Double-click changed file |
 
-**Help → Keyboard Shortcuts** provides the live shortcut reference.
+Pressing `Enter` while the commit-message field has focus also commits staged changes. Double-clicking a changed file opens it with the desktop default application. **Help → Keyboard Shortcuts** uses the Nuxpad 2.4.0 searchable, modeless table, with a live command inventory and menu filter.
 
 ## Running from source
 
@@ -285,7 +306,7 @@ On Linux, gitten stores its preferences at:
 ~/.config/brunonlinespace/gitten/gitten.json
 ```
 
-Preferences include the most recently opened repository, recent repositories, and the selected application theme.
+Preferences include the most recently opened repository, automatic Recent Repositories, the separate named Repositories register, and the selected application theme.
 
 When no current gitten configuration exists, the application can import the former Gitten Pad configuration and then the older Gittypad prototype configuration. Subsequent saves use the current gitten path; the legacy configuration files are not rewritten as part of normal migration.
 

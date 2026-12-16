@@ -8,17 +8,18 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from PyQt6.QtCore import (
-    PYQT_VERSION_STR, QT_VERSION_STR, QFileSystemWatcher, QObject, QProcess,
+    PYQT_VERSION_STR, QT_VERSION_STR, QEvent, QFileSystemWatcher, QObject, QProcess,
     QProcessEnvironment, QRunnable, QThreadPool, QTimer, Qt, QUrl, pyqtSignal, pyqtSlot,
 )
 from PyQt6.QtGui import (
-    QAction, QColor, QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPixmap,
+    QAction, QActionGroup, QColor, QDesktopServices, QFontDatabase, QIcon, QKeyEvent, QKeySequence, QPixmap,
     QSyntaxHighlighter, QTextCharFormat,
 )
 from PyQt6.QtWidgets import (
@@ -41,9 +42,13 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
     QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QToolBar,
     QTreeWidget,
     QTreeWidgetItem,
@@ -52,16 +57,41 @@ from PyQt6.QtWidgets import (
 )
 
 from gitten import APP_NAME, APP_VERSION
-from gitten.git_backend import Change, DiffHunk, GitError, GitRepository, Remote
+from gitten.git_backend import Change, DiffHunk, GitError, GitRepository, NotGitRepositoryError, Remote
 from gitten.github_auth import (
     RemoteAuthTarget, github_cli_path, github_login_args, github_logout_args,
     github_setup_git_args, github_status_args, is_remote_authentication_error,
     parse_github_status, remote_auth_target, sanitize_auth_output,
 )
 from gitten.runtime_paths import RuntimePaths
+from gitten.repository_registry import RepositoryRecord, RepositoryRegistry
 
 MAX_CONFIG_SIZE = 64 * 1024
 MAX_RECENT_REPOSITORIES = 10
+
+
+_SHORTCUT_TOKEN_RE = re.compile(r"[a-z0-9]+|[^\w\s+]", re.IGNORECASE)
+_SHORTCUT_TOKEN_ALIASES = {
+    "control": "ctrl",
+    "ctrl": "ctrl",
+    "ctl": "ctrl",
+}
+
+
+def shortcut_tokens(value):
+    """Return comparable shortcut tokens without imposing modifier order."""
+    return tuple(
+        _SHORTCUT_TOKEN_ALIASES.get(token, token)
+        for token in _SHORTCUT_TOKEN_RE.findall(value.casefold())
+    )
+
+
+def shortcut_query_matches(query, shortcut_tokens_value):
+    """Match aliases, optional plus signs and reordered shortcut modifiers."""
+    query_tokens = shortcut_tokens(query)
+    return bool(query_tokens) and all(
+        token in shortcut_tokens_value for token in query_tokens
+    )
 
 
 class GitWorkerSignals(QObject):
@@ -153,7 +183,37 @@ GIT_TERMINOLOGY = (
 
 
 def app_dialog_title(subject: str) -> str:
-    return f"{subject} — {APP_NAME}"
+    return f"{subject} — {APP_NAME} {APP_VERSION}"
+
+
+def resolve_repository(parent: QWidget, path: str | Path, *, allow_initialise: bool = True) -> tuple[GitRepository | None, bool]:
+    """Open an existing repository or offer explicit initialisation of a plain folder."""
+    try:
+        return GitRepository(path), False
+    except NotGitRepositoryError as exc:
+        folder = Path(path).expanduser().resolve()
+        # Do not offer to overwrite/repair existing Git metadata or initialise an
+        # ancestor's broken worktree. Other Git errors are not caught here.
+        if (not allow_initialise or not folder.is_dir()
+                or any(os.path.lexists(candidate / ".git") for candidate in (folder, *folder.parents))):
+            raise
+        answer = QMessageBox.question(
+            parent,
+            app_dialog_title("Repository Folder Invalid"),
+            f"The selected folder is not a Git repository.\n\n{exc}\n\n"
+            f"Initialise a new Git repository in this folder?\n{folder}\n\n"
+            "Existing files will not be changed or committed.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return None, False
+        # Recheck after confirmation: a directory removed/replaced while the
+        # prompt was open must not be recreated or have its Git metadata reset.
+        if (not folder.is_dir()
+                or any(os.path.lexists(candidate / ".git") for candidate in (folder, *folder.parents))):
+            raise GitError("The selected folder changed while confirmation was open. Please try again.")
+        return GitRepository.init(folder), True
 
 
 class NewBranchDialog(QDialog):
@@ -255,31 +315,30 @@ class BranchDialog(QDialog):
         self.new_button = QPushButton("New…", self)
         self.rename_button = QPushButton("Rename…", self)
         self.delete_button = QPushButton("Delete…", self)
-        self.upstream_button = QPushButton("Set Upstream…", self)
-        self.unset_upstream_button = QPushButton("Remove Upstream", self)
-        refresh = QPushButton("Refresh", self)
+        self.upstream_button = QPushButton("Upstream…", self)
+        self.upstream_menu = QMenu(self.upstream_button)
+        self.set_upstream_action = self.upstream_menu.addAction("Set Upstream…")
+        self.unset_upstream_action = self.upstream_menu.addAction("Remove Upstream")
+        self.upstream_button.setMenu(self.upstream_menu)
         for button in (
             self.switch_button,
             self.new_button,
             self.rename_button,
             self.delete_button,
             self.upstream_button,
-            self.unset_upstream_button,
         ):
             row.addWidget(button)
         row.addStretch(1)
-        row.addWidget(refresh)
-        layout.addLayout(row)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         buttons.rejected.connect(self.close)
-        layout.addWidget(buttons)
+        row.addWidget(buttons)
+        layout.addLayout(row)
         self.switch_button.clicked.connect(self.switch_selected)
         self.new_button.clicked.connect(self.create_branch)
         self.rename_button.clicked.connect(self.rename_selected)
         self.delete_button.clicked.connect(self.delete_selected)
-        self.upstream_button.clicked.connect(self.set_upstream_selected)
-        self.unset_upstream_button.clicked.connect(self.unset_upstream_selected)
-        refresh.clicked.connect(self.reload)
+        self.set_upstream_action.triggered.connect(self.set_upstream_selected)
+        self.unset_upstream_action.triggered.connect(self.unset_upstream_selected)
         self.reload()
 
     def selected(self) -> tuple[str, object] | None:
@@ -301,7 +360,8 @@ class BranchDialog(QDialog):
         self.rename_button.setEnabled(is_local)
         self.delete_button.setEnabled(is_local and not current)
         self.upstream_button.setEnabled(is_local or is_remote)
-        self.unset_upstream_button.setEnabled(is_local and upstream is not None)
+        self.set_upstream_action.setEnabled(is_local or is_remote)
+        self.unset_upstream_action.setEnabled(is_local and upstream is not None)
 
     def reload(self) -> None:
         repo = self.window.repository
@@ -859,6 +919,9 @@ class GitIdentityDialog(QDialog):
         intro = QLabel("Manage the author identity recorded by system Git on commits. This is separate from remote authentication.", self)
         intro.setWordWrap(True)
         layout.addWidget(intro)
+        current_heading = QLabel("Current identity", self)
+        current_font = current_heading.font(); current_font.setBold(True); current_heading.setFont(current_font)
+        layout.addWidget(current_heading)
         effective = QFormLayout()
         self.effective_name = QLabel(self)
         self.effective_email = QLabel(self)
@@ -872,6 +935,9 @@ class GitIdentityDialog(QDialog):
         effective.addRow("Name source:", self.name_source)
         effective.addRow("Email source:", self.email_source)
         layout.addLayout(effective)
+        change_heading = QLabel("Change identity", self)
+        change_font = change_heading.font(); change_font.setBold(True); change_heading.setFont(change_font)
+        layout.addWidget(change_heading)
         form = QFormLayout()
         self.scope = QComboBox(self)
         self.scope.addItem("This repository", "local")
@@ -884,7 +950,7 @@ class GitIdentityDialog(QDialog):
         form.addRow("Email:", self.email_edit)
         layout.addLayout(form)
         buttons_row = QHBoxLayout()
-        self.use_global = QPushButton("Use Global Identity", self)
+        self.use_global = QPushButton("Remove Repository Override", self)
         self.reload_button = QPushButton("Reload", self)
         buttons_row.addWidget(self.use_global)
         buttons_row.addWidget(self.reload_button)
@@ -1248,6 +1314,9 @@ class ConflictDialog(QDialog):
         )
         help_text.setWordWrap(True)
         layout.addWidget(help_text)
+        steps = QLabel("1  Inspect versions   →   2  Edit the Working File   →   3  Stage as Resolved", self)
+        steps_font = steps.font(); steps_font.setBold(True); steps.setFont(steps_font)
+        layout.addWidget(steps)
         self.tabs = QTabWidget(self)
         try:
             stages = self.repo.conflict_stages(change.path) if self.repo else None
@@ -1329,21 +1398,269 @@ class ConflictDialog(QDialog):
         self.window.refresh_repository(); self.accept()
 
 
+class RepositoriesDialog(QDialog):
+    """Manage registered repositories; initialise a plain folder only on explicit confirmation."""
+
+    REPOSITORY_ID_ROLE = Qt.ItemDataRole.UserRole
+    registry_changed = pyqtSignal()
+
+    def __init__(self, registry: RepositoryRegistry, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.registry = registry
+        self.selected_repository_id: str | None = None
+        self.setWindowTitle(app_dialog_title("Manage Repositories"))
+        self.setWindowIcon(parent.windowIcon() if parent is not None else QIcon())
+        self.setMinimumSize(720, 430)
+
+        root = QVBoxLayout(self)
+        description = QLabel(
+            "Registered Repositories are a persistent, named list. gitten opens only "
+            "the Repository you choose; inactive registrations are not scanned or watched.",
+            self,
+        )
+        description.setWordWrap(True)
+        root.addWidget(description)
+
+        self.repository_list = QListWidget(self)
+        self.repository_list.itemDoubleClicked.connect(lambda _item: self._accept_selected())
+        self.repository_list.itemSelectionChanged.connect(self._update_buttons)
+        root.addWidget(self.repository_list, 1)
+
+        actions = QHBoxLayout()
+        self.add_button = QPushButton("Register Repository…", self)
+        self.rename_button = QPushButton("Rename Label…", self)
+        self.relink_button = QPushButton("Relink Folder…", self)
+        self.remove_button = QPushButton("Remove from gitten", self)
+        for button in (self.add_button, self.rename_button, self.relink_button, self.remove_button):
+            actions.addWidget(button)
+        actions.addStretch(1)
+        root.addLayout(actions)
+
+        self.add_button.clicked.connect(self._add_folder)
+        self.rename_button.clicked.connect(self._rename_selected)
+        self.relink_button.clicked.connect(self._relink_selected)
+        self.remove_button.clicked.connect(self._remove_selected)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Open | QDialogButtonBox.StandardButton.Close,
+            self,
+        )
+        open_button = self.buttons.button(QDialogButtonBox.StandardButton.Open)
+        if open_button is not None:
+            open_button.setText("Open Repository")
+        self.buttons.accepted.connect(self._accept_selected)
+        self.buttons.rejected.connect(self.reject)
+        root.addWidget(self.buttons)
+        self._populate(self.registry.active_repository_id)
+
+    def _project_text(self, repository: RepositoryRecord) -> str:
+        active = "  [Active]" if repository.repository_id == self.registry.active_repository_id else ""
+        unavailable = "  [Folder unavailable]" if not repository.folder.is_dir() else ""
+        return f"{repository.name}{active}{unavailable}\n{repository.folder}"
+
+    def _populate(self, selected_id: str | None = None) -> None:
+        self.repository_list.clear()
+        selected_item: QListWidgetItem | None = None
+        for repository in self.registry.repositories:
+            item = QListWidgetItem(self._project_text(repository))
+            item.setData(self.REPOSITORY_ID_ROLE, repository.repository_id)
+            item.setToolTip(str(repository.folder))
+            self.repository_list.addItem(item)
+            if repository.repository_id == selected_id:
+                selected_item = item
+        if selected_item is not None:
+            self.repository_list.setCurrentItem(selected_item)
+        elif self.repository_list.count():
+            self.repository_list.setCurrentRow(0)
+        self._update_buttons()
+
+    def _selected_id(self) -> str | None:
+        item = self.repository_list.currentItem()
+        return str(item.data(self.REPOSITORY_ID_ROLE)) if item is not None else None
+
+    def _selected_repository(self) -> RepositoryRecord | None:
+        repository_id = self._selected_id()
+        return self.registry.get(repository_id) if repository_id else None
+
+    def _update_buttons(self) -> None:
+        repository = self._selected_repository()
+        selected = repository is not None
+        active = selected and repository.repository_id == self.registry.active_repository_id
+        self.rename_button.setEnabled(selected)
+        self.relink_button.setEnabled(selected and not active)
+        self.remove_button.setEnabled(selected and not active)
+        open_button = self.buttons.button(QDialogButtonBox.StandardButton.Open)
+        if open_button is not None:
+            open_button.setEnabled(selected and repository.folder.is_dir())
+
+    def _choose_git_repository(self, title: str, start: Path, *, allow_initialise: bool = True) -> Path | None:
+        selected = QFileDialog.getExistingDirectory(self, title, str(start))
+        if not selected:
+            return None
+        try:
+            repo, _initialised = resolve_repository(self, selected, allow_initialise=allow_initialise)
+            return repo.root if repo is not None else None
+        except (GitError, OSError, subprocess.SubprocessError) as exc:
+            QMessageBox.warning(
+                self,
+                app_dialog_title("Repository Folder Invalid"),
+                f"Choose a folder inside an existing Git repository.\n\n{exc}",
+            )
+            return None
+
+    def _add_folder(self) -> None:
+        start = Path.home()
+        current = self._selected_repository()
+        if current is not None:
+            start = current.folder.parent
+        folder = self._choose_git_repository("Add Existing Repository Folder", start)
+        if folder is None:
+            return
+        existing = self.registry.find_folder(folder)
+        if existing is not None:
+            self._populate(existing.repository_id)
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            app_dialog_title("Repository Name"),
+            "Repository label:",
+            text=folder.name or "Repository",
+        )
+        if not accepted or not name.strip():
+            return
+        repository = self.registry.add_folder(folder, name)
+        self._populate(repository.repository_id)
+        self.registry_changed.emit()
+
+    def _rename_selected(self) -> None:
+        repository = self._selected_repository()
+        if repository is None:
+            return
+        name, accepted = QInputDialog.getText(
+            self,
+            app_dialog_title("Rename Repository Label"),
+            "Repository label:",
+            text=repository.name,
+        )
+        if accepted and self.registry.rename(repository.repository_id, name):
+            self._populate(repository.repository_id)
+            self.registry_changed.emit()
+
+    def _relink_selected(self) -> None:
+        repository = self._selected_repository()
+        if repository is None or repository.repository_id == self.registry.active_repository_id:
+            return
+        folder = self._choose_git_repository("Relink Repository Folder", repository.folder.parent, allow_initialise=False)
+        if folder is None:
+            return
+        if not self.registry.relink(repository.repository_id, folder):
+            QMessageBox.warning(
+                self,
+                app_dialog_title("Folder Already Registered"),
+                "That Git repository is already registered.",
+            )
+            return
+        self._populate(repository.repository_id)
+        self.registry_changed.emit()
+
+    def _remove_selected(self) -> None:
+        repository = self._selected_repository()
+        if repository is None:
+            return
+        response = QMessageBox.question(
+            self,
+            app_dialog_title("Remove Repository Registration"),
+            f"Remove ‘{repository.name}’ from gitten?\n\n"
+            "The repository folder, Git history, and files will not be deleted.",
+        )
+        if response != QMessageBox.StandardButton.Yes:
+            return
+        if self.registry.remove(repository.repository_id):
+            self._populate()
+            self.registry_changed.emit()
+
+    def _accept_selected(self) -> None:
+        repository = self._selected_repository()
+        if repository is None:
+            return
+        if not repository.folder.is_dir():
+            QMessageBox.warning(
+                self,
+                app_dialog_title("Repository Folder Unavailable"),
+                "Relink this Repository to an available folder before opening it.",
+            )
+            return
+        try:
+            if GitRepository.discover(repository.folder) != repository.folder:
+                raise GitError("The registered folder is no longer the repository root.")
+        except (GitError, OSError, subprocess.SubprocessError) as exc:
+            QMessageBox.warning(
+                self,
+                app_dialog_title("Repository Folder Invalid"),
+                f"The registered folder is no longer a usable Git repository.\n\n{exc}",
+            )
+            return
+        self.selected_repository_id = repository.repository_id
+        self.accept()
+
+
+class RepositoryShortcutFilter(QObject):
+    """Let the window's native QActions win over local workspace controls.
+
+    Never install this on QApplication: native dialogs and unrelated windows
+    must not enter repository-specific Python shortcut handling.
+    """
+    def __init__(self, previous: QAction, next_action: QAction, parent: QObject) -> None:
+        super().__init__(parent)
+        self._previous = previous
+        self._next = next_action
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # A ShortcutOverride type alone does not guarantee a QKeyEvent wrapper.
+        # Qt/PyQt must always get a bool, even for a generic event of that type.
+        if not isinstance(event, QKeyEvent):
+            return False
+        try:
+            if (event.type() != QEvent.Type.ShortcutOverride
+                    or event.modifiers() != Qt.KeyboardModifier.ControlModifier):
+                return False
+            key = event.key()
+            if key == Qt.Key.Key_Up:
+                action = self._previous
+            elif key == Qt.Key.Key_Down:
+                action = self._next
+            else:
+                return False
+            if not action.isEnabled():
+                return False
+            # Do not trigger from the filter. Let Qt dispatch the enabled QAction
+            # normally (including its window context and auto-repeat policy).
+            event.ignore()
+            return True
+        except RuntimeError:
+            # A Qt object can be deleted while its owning window is tearing down.
+            # Leave the event to Qt instead of raising through a virtual callback.
+            return False
+
+
 class GittenWindow(QMainWindow):
     def __init__(self, initial_repository: str | Path | None = None) -> None:
         super().__init__()
         self.runtime_paths = RuntimePaths.detect(Path(__file__).resolve().parents[1] / "main.py")
         self.repository: GitRepository | None = None
         self.recent_repositories: list[str] = []
+        self.repository_registry = RepositoryRegistry()
         self.branch_dialog: BranchDialog | None = None
         self.remotes_dialog: RemotesDialog | None = None
         self.shortcuts_dialog: QDialog | None = None
         self.terminology_dialog: GitTerminologyDialog | None = None
         self.runtime_dialog: QDialog | None = None
+        self.about_dialog: QDialog | None = None
         self._selected_change: Change | None = None
         self._selected_mode = "unstaged"
         self._selected_history_oid: str | None = None
         self._selected_history_path: str | None = None
+        self._diff_context = "changes"
         self._network_action = ""
         self._network_kind = ""
         self._network_args: list[str] = []
@@ -1362,6 +1679,7 @@ class GittenWindow(QMainWindow):
         self.git_process.errorOccurred.connect(self._network_error)
         self._diff_hunks: list[DiffHunk] = []
         self._current_hunk_index = -1
+        self._current_changes: list[Change] = []
         self._monitor_signature: tuple[tuple[str, str, str, str | None], ...] = ()
         self._watched_root: Path | None = None
         self.repository_watcher = QFileSystemWatcher(self)
@@ -1376,7 +1694,7 @@ class GittenWindow(QMainWindow):
         self.monitor_reconcile.timeout.connect(self._reconcile_repository_monitor)
         self.monitor_reconcile.start()
 
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
         self.setMinimumSize(760, 500)
         self.resize(1080, 720)
         if self.runtime_paths.icon_path.is_file():
@@ -1396,6 +1714,7 @@ class GittenWindow(QMainWindow):
                 pass
 
     def _run_background(self, function, on_result, *, on_error=None) -> None:
+        repo = self.repository
         worker = GitWorker(function)
         self._workers.append(worker)
         def cleanup() -> None:
@@ -1404,9 +1723,13 @@ class GittenWindow(QMainWindow):
             except ValueError:
                 pass
         def result(value) -> None:
-            cleanup(); on_result(value)
+            cleanup()
+            if self.repository is repo:
+                on_result(value)
         def error(exc) -> None:
             cleanup()
+            if self.repository is not repo:
+                return
             if on_error is not None:
                 on_error(exc)
             else:
@@ -1456,6 +1779,10 @@ class GittenWindow(QMainWindow):
         recents = data.get("recent_repositories", [])
         if isinstance(recents, list):
             self.recent_repositories = [str(x) for x in recents if isinstance(x, str)][:MAX_RECENT_REPOSITORIES]
+        self.repository_registry.load(
+            data.get("repositories", []),
+            data.get("active_repository_id", ""),
+        )
         if isinstance(data.get("last_repository"), str):
             self.last_repository = data["last_repository"]
         saved_theme = data.get("theme")
@@ -1470,6 +1797,9 @@ class GittenWindow(QMainWindow):
         payload = {
             "last_repository": str(self.repository.root) if self.repository else "",
             "recent_repositories": self.recent_repositories[:MAX_RECENT_REPOSITORIES],
+            "repository_registry_version": self.repository_registry.SCHEMA_VERSION,
+            "repositories": self.repository_registry.serialise(),
+            "active_repository_id": self.repository_registry.active_repository_id,
             "theme": self.theme,
         }
         temp = root / ".gitten.json.tmp"
@@ -1486,6 +1816,12 @@ class GittenWindow(QMainWindow):
         self.recent_repositories.insert(0, value)
         self.recent_repositories = self.recent_repositories[:MAX_RECENT_REPOSITORIES]
         self._rebuild_recent_menu()
+        if hasattr(self, "start_recent"):
+            self._rebuild_start_recent()
+        if hasattr(self, "repositories_menu"):
+            self._rebuild_repositories_menu()
+        if hasattr(self, "start_repositories"):
+            self._rebuild_start_repositories()
         self._save_preferences()
 
     # ---------- UI ----------
@@ -1494,38 +1830,156 @@ class GittenWindow(QMainWindow):
         self._build_menus()
         self._build_toolbar()
 
-        central = QWidget(self)
+        self.central_stack = QStackedWidget(self)
+
+        self.start_page = QWidget(self.central_stack)
+        start_outer = QVBoxLayout(self.start_page)
+        start_outer.setContentsMargins(48, 30, 48, 32)
+        start_outer.setSpacing(10)
+        start_outer.addStretch(1)
+
+        start_logo = QLabel(self.start_page)
+        start_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self.runtime_paths.icon_path.is_file():
+            pixmap = QPixmap(str(self.runtime_paths.icon_path))
+            if not pixmap.isNull():
+                start_logo.setPixmap(
+                    pixmap.scaled(
+                        96, 96,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+        start_outer.addWidget(start_logo)
+        start_title = QLabel("gitten", self.start_page)
+        start_title_font = start_title.font()
+        start_title_font.setPointSize(start_title_font.pointSize() + 8)
+        start_title_font.setBold(True)
+        start_title.setFont(start_title_font)
+        start_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        start_outer.addWidget(start_title)
+        start_subtitle = QLabel("Open, clone, initialize, or return to a Git repository", self.start_page)
+        start_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        start_outer.addWidget(start_subtitle)
+
+        start_actions = QHBoxLayout()
+        start_actions.setSpacing(10)
+        start_actions.addStretch(1)
+        self.start_open_button = QPushButton("Open Repository…", self.start_page)
+        self.start_clone_button = QPushButton("Clone Repository…", self.start_page)
+        self.start_init_button = QPushButton("Initialise Repository…", self.start_page)
+        self.start_open_button.clicked.connect(self.choose_repository)
+        self.start_clone_button.clicked.connect(self.clone_repository)
+        self.start_init_button.clicked.connect(self.initialize_repository)
+        for button in (self.start_open_button, self.start_clone_button, self.start_init_button):
+            start_actions.addWidget(button)
+        start_actions.addStretch(1)
+        start_outer.addLayout(start_actions)
+
+        inventories = QHBoxLayout()
+        inventories.setSpacing(18)
+
+        recent_panel = QWidget(self.start_page)
+        recent_layout = QVBoxLayout(recent_panel)
+        recent_layout.setContentsMargins(0, 0, 0, 0)
+        recent_heading = QLabel("Recent Repositories", recent_panel)
+        recent_heading_font = recent_heading.font()
+        recent_heading_font.setBold(True)
+        recent_heading.setFont(recent_heading_font)
+        recent_layout.addWidget(recent_heading)
+        self.start_recent = QListWidget(recent_panel)
+        self.start_recent.itemDoubleClicked.connect(self._open_start_recent)
+        recent_layout.addWidget(self.start_recent, 1)
+        inventories.addWidget(recent_panel, 1)
+
+        repositories_panel = QWidget(self.start_page)
+        repositories_layout = QVBoxLayout(repositories_panel)
+        repositories_layout.setContentsMargins(0, 0, 0, 0)
+        repositories_heading = QLabel("Repositories", repositories_panel)
+        repositories_heading_font = repositories_heading.font()
+        repositories_heading_font.setBold(True)
+        repositories_heading.setFont(repositories_heading_font)
+        repositories_layout.addWidget(repositories_heading)
+        self.start_repositories = QListWidget(repositories_panel)
+        self.start_repositories.itemDoubleClicked.connect(self._open_start_registered)
+        repositories_layout.addWidget(self.start_repositories, 1)
+        self.start_manage_repositories_button = QPushButton("Manage Repositories…", repositories_panel)
+        self.start_manage_repositories_button.clicked.connect(self.show_repositories)
+        repositories_layout.addWidget(self.start_manage_repositories_button)
+        inventories.addWidget(repositories_panel, 1)
+
+        start_outer.addLayout(inventories, 1)
+        start_outer.addStretch(1)
+        self.central_stack.addWidget(self.start_page)
+
+        central = QWidget(self.central_stack)
         outer = QVBoxLayout(central)
-        outer.setContentsMargins(8, 8, 8, 8)
-        outer.setSpacing(7)
+        outer.setContentsMargins(10, 8, 10, 8)
+        outer.setSpacing(9)
 
         repo_row = QHBoxLayout()
-        self.repo_label = QLabel("No repository open", central)
+        repo_row.setSpacing(10)
+        brand_widget = QWidget(central)
+        brand_layout = QHBoxLayout(brand_widget)
+        brand_layout.setContentsMargins(0, 0, 4, 0)
+        brand_layout.setSpacing(7)
+        self.brand_logo = QLabel(brand_widget)
+        self.brand_logo.setFixedSize(42, 42)
+        self.brand_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self.runtime_paths.icon_path.is_file():
+            pixmap = QPixmap(str(self.runtime_paths.icon_path))
+            if not pixmap.isNull():
+                self.brand_logo.setPixmap(
+                    pixmap.scaled(
+                        40, 40,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+        brand_layout.addWidget(self.brand_logo)
+        repo_row.addWidget(brand_widget)
+
+        repo_identity = QWidget(central)
+        repo_identity_layout = QVBoxLayout(repo_identity)
+        repo_identity_layout.setContentsMargins(0, 0, 0, 0)
+        repo_identity_layout.setSpacing(0)
+        self.repo_label = QLabel("No repository open", repo_identity)
         font = self.repo_label.font()
         font.setBold(True)
         self.repo_label.setFont(font)
+        self.repo_path_label = QLabel("", repo_identity)
+        self.repo_path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        repo_identity_layout.addWidget(self.repo_label)
+        repo_identity_layout.addWidget(self.repo_path_label)
+        self.branch_state_label = QLabel("", central)
         self.branch_combo = QComboBox(central)
         self.branch_combo.setMinimumWidth(180)
         self.branch_combo.activated.connect(self._branch_combo_changed)
-        repo_row.addWidget(self.repo_label, 1)
+        repo_row.addWidget(repo_identity, 1)
+        repo_row.addWidget(self.branch_state_label)
         repo_row.addWidget(QLabel("Branch:", central))
         repo_row.addWidget(self.branch_combo)
         outer.addLayout(repo_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal, central)
-        self.left_tabs = QTabWidget(splitter)
 
-        changes_page = QWidget(self.left_tabs)
+        changes_page = QWidget(splitter)
         changes_layout = QVBoxLayout(changes_page)
         changes_layout.setContentsMargins(4, 4, 4, 4)
+        changes_heading = QLabel("Changes", changes_page)
+        changes_heading_font = changes_heading.font()
+        changes_heading_font.setBold(True)
+        changes_heading.setFont(changes_heading_font)
+        changes_layout.addWidget(changes_heading)
         self.changes_tree = QTreeWidget(changes_page)
         self.changes_tree.setHeaderLabels(["Changes", "State"])
         self.changes_tree.setRootIsDecorated(True)
         self.changes_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.changes_tree.itemSelectionChanged.connect(self._change_selected)
         self.changes_tree.itemDoubleClicked.connect(lambda _item, _col: self._open_selected_file())
-        changes_layout.addWidget(self.changes_tree)
+        changes_layout.addWidget(self.changes_tree, 1)
         action_row = QHBoxLayout()
+        action_row.setSpacing(7)
         self.stage_button = QPushButton("Stage", changes_page)
         self.unstage_button = QPushButton("Unstage", changes_page)
         self.discard_button = QPushButton("Discard…", changes_page)
@@ -1536,49 +1990,29 @@ class GittenWindow(QMainWindow):
         self.stage_button.clicked.connect(self.stage_selected)
         self.unstage_button.clicked.connect(self.unstage_selected)
         self.discard_button.clicked.connect(self.discard_selected)
-        self.left_tabs.addTab(changes_page, "Changes")
 
-        history_page = QWidget(self.left_tabs)
-        history_layout = QVBoxLayout(history_page)
-        history_layout.setContentsMargins(4, 4, 4, 4)
-        self.history_list = QListWidget(history_page)
-        self.history_list.currentItemChanged.connect(self._history_selected)
-        history_layout.addWidget(self.history_list, 2)
-        self.history_files = QTreeWidget(history_page)
-        self.history_files.setHeaderLabels(["Status", "Changed File"])
-        self.history_files.currentItemChanged.connect(self._history_file_selected)
-        history_layout.addWidget(self.history_files, 1)
-        history_actions = QHBoxLayout()
-        self.restore_history_file_button = QPushButton("Restore File…", history_page)
-        self.revert_commit_button = QPushButton("Revert Commit…", history_page)
-        self.restore_history_file_button.clicked.connect(self.restore_history_file)
-        self.revert_commit_button.clicked.connect(self.revert_selected_commit)
-        history_actions.addWidget(self.restore_history_file_button)
-        history_actions.addWidget(self.revert_commit_button)
-        history_actions.addStretch(1)
-        history_layout.addLayout(history_actions)
-        self.left_tabs.addTab(history_page, "History")
-
-        right = QWidget(splitter)
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(4, 4, 4, 4)
-        self.diff_title = QLabel("Diff", right)
+        diff_page = QWidget(splitter)
+        diff_layout = QVBoxLayout(diff_page)
+        diff_layout.setContentsMargins(4, 4, 4, 4)
+        self.diff_title = QLabel("Diff", diff_page)
         title_font = self.diff_title.font()
         title_font.setBold(True)
         self.diff_title.setFont(title_font)
-        right_layout.addWidget(self.diff_title)
-        self.diff_view = QPlainTextEdit(right)
+        diff_layout.addWidget(self.diff_title)
+        self.diff_view = QPlainTextEdit(diff_page)
         self.diff_view.setReadOnly(True)
         self.diff_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.diff_view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.diff_highlighter = DiffHighlighter(self.diff_view.document())
-        right_layout.addWidget(self.diff_view, 1)
-        hunk_row = QHBoxLayout()
-        self.hunk_label = QLabel("No hunk", right)
-        self.previous_hunk_button = QPushButton("Previous", right)
-        self.next_hunk_button = QPushButton("Next", right)
-        self.stage_hunk_button = QPushButton("Stage Hunk", right)
-        self.unstage_hunk_button = QPushButton("Unstage Hunk", right)
+        diff_layout.addWidget(self.diff_view, 1)
+        self.hunk_controls = QWidget(diff_page)
+        hunk_row = QHBoxLayout(self.hunk_controls)
+        hunk_row.setContentsMargins(0, 0, 0, 0)
+        self.hunk_label = QLabel("No hunk", self.hunk_controls)
+        self.previous_hunk_button = QPushButton("Previous", self.hunk_controls)
+        self.next_hunk_button = QPushButton("Next", self.hunk_controls)
+        self.stage_hunk_button = QPushButton("Stage Hunk", self.hunk_controls)
+        self.unstage_hunk_button = QPushButton("Unstage Hunk", self.hunk_controls)
         self.previous_hunk_button.clicked.connect(lambda: self._move_hunk(-1))
         self.next_hunk_button.clicked.connect(lambda: self._move_hunk(1))
         self.stage_hunk_button.clicked.connect(self.stage_selected_hunk)
@@ -1589,52 +2023,119 @@ class GittenWindow(QMainWindow):
         hunk_row.addWidget(self.next_hunk_button)
         hunk_row.addWidget(self.stage_hunk_button)
         hunk_row.addWidget(self.unstage_hunk_button)
-        right_layout.addLayout(hunk_row)
-        splitter.addWidget(self.left_tabs)
-        splitter.addWidget(right)
+        diff_layout.addWidget(self.hunk_controls)
+
+        history_page = QWidget(splitter)
+        history_layout = QVBoxLayout(history_page)
+        history_layout.setContentsMargins(4, 4, 4, 4)
+        history_heading = QLabel("History", history_page)
+        history_heading_font = history_heading.font()
+        history_heading_font.setBold(True)
+        history_heading.setFont(history_heading_font)
+        history_layout.addWidget(history_heading)
+        self.history_list = QListWidget(history_page)
+        self.history_list.currentItemChanged.connect(self._history_selected)
+        history_layout.addWidget(self.history_list, 2)
+        self.history_files = QTreeWidget(history_page)
+        self.history_files.setHeaderLabels(["Status", "Changed File"])
+        self.history_files.currentItemChanged.connect(self._history_file_selected)
+        history_layout.addWidget(self.history_files, 1)
+        history_actions = QHBoxLayout()
+        history_actions.setSpacing(7)
+        self.restore_history_file_button = QPushButton("Restore File…", history_page)
+        self.revert_commit_button = QPushButton("Revert Commit…", history_page)
+        self.restore_history_file_button.clicked.connect(self.restore_history_file)
+        self.revert_commit_button.clicked.connect(self.revert_selected_commit)
+        history_actions.addWidget(self.restore_history_file_button)
+        history_actions.addWidget(self.revert_commit_button)
+        history_actions.addStretch(1)
+        history_layout.addLayout(history_actions)
+
+        splitter.addWidget(changes_page)
+        splitter.addWidget(diff_page)
+        splitter.addWidget(history_page)
         splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 5)
+        splitter.setStretchFactor(1, 4)
+        splitter.setStretchFactor(2, 3)
+        splitter.setSizes([280, 500, 360])
         outer.addWidget(splitter, 1)
 
         commit_row = QHBoxLayout()
         self.commit_message = QLineEdit(central)
         self.commit_message.setPlaceholderText("Commit message…")
         self.commit_message.returnPressed.connect(self.commit_staged)
+        self.commit_message.textChanged.connect(self._update_commit_state)
         self.commit_button = QPushButton("Commit Staged", central)
         self.commit_button.clicked.connect(self.commit_staged)
         commit_row.addWidget(self.commit_message, 1)
         commit_row.addWidget(self.commit_button)
         outer.addLayout(commit_row)
 
-        self.setCentralWidget(central)
+        self.central_stack.addWidget(central)
+        self.workspace_page = central
+        self.setCentralWidget(self.central_stack)
+        self._rebuild_start_recent()
+        self._rebuild_start_repositories()
         self.setStatusBar(QStatusBar(self))
+
+        # Scope override handling to stable main-workspace input controls only.
+        # The normal QAction shortcuts continue to work elsewhere in this window.
+        self._repository_shortcut_filter = RepositoryShortcutFilter(
+            self.previous_repository_action, self.next_repository_action, self)
+        views = (self.start_recent, self.start_repositories, self.changes_tree,
+                 self.diff_view, self.history_list, self.history_files)
+        for view in views:
+            view.installEventFilter(self._repository_shortcut_filter)
+            view.viewport().installEventFilter(self._repository_shortcut_filter)
+        for control in (self.commit_message, self.branch_combo):
+            control.installEventFilter(self._repository_shortcut_filter)
 
     def _build_actions(self) -> None:
         self.open_action = QAction("Open Repository…", self)
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_action.triggered.connect(self.choose_repository)
         self.clone_action = QAction("Clone Repository…", self)
+        self.clone_action.setShortcut(QKeySequence("Ctrl+Shift+D"))
         self.clone_action.triggered.connect(self.clone_repository)
-        self.init_action = QAction("Initialize Repository…", self)
+        self.init_action = QAction("Initialise Repository…", self)
+        self.init_action.setShortcut(QKeySequence("Ctrl+N"))
         self.init_action.triggered.connect(self.initialize_repository)
+        self.close_repository_action = QAction("Close Repository", self)
+        self.close_repository_action.setShortcut(QKeySequence("Ctrl+W"))
+        self.close_repository_action.triggered.connect(self.close_repository)
+        self.manage_repositories_action = QAction("Manage Repositories…", self)
+        self.manage_repositories_action.setShortcut(QKeySequence("Ctrl+R"))
+        self.manage_repositories_action.triggered.connect(self.show_repositories)
+        self.previous_repository_action = QAction("Previous Repository", self)
+        self.previous_repository_action.setShortcut(QKeySequence("Ctrl+Up"))
+        self.previous_repository_action.triggered.connect(lambda: self._navigate_repository(-1))
+        self.addAction(self.previous_repository_action)
+        self.next_repository_action = QAction("Next Repository", self)
+        self.next_repository_action.setShortcut(QKeySequence("Ctrl+Down"))
+        self.next_repository_action.triggered.connect(lambda: self._navigate_repository(1))
+        self.addAction(self.next_repository_action)
         self.refresh_action = QAction("Refresh", self)
         self.refresh_action.setShortcut(QKeySequence("F5"))
         self.refresh_action.triggered.connect(self.refresh_repository)
         self.open_folder_action = QAction("Open Repository Folder", self)
+        self.open_folder_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
         self.open_folder_action.triggered.connect(self.open_repository_folder)
         self.exit_action = QAction("Exit", self)
         self.exit_action.setShortcut(QKeySequence.StandardKey.Quit)
         self.exit_action.triggered.connect(self.close)
 
         self.fetch_action = QAction("Fetch", self)
+        self.fetch_action.setShortcut(QKeySequence("Ctrl+Shift+F"))
         self.fetch_action.triggered.connect(lambda: self.run_network_git("Fetch", ["fetch", "--prune"]))
         self.pull_action = QAction("Pull", self)
         self.pull_action.triggered.connect(lambda: self.run_network_git("Pull", ["pull", "--ff-only"]))
         self.push_action = QAction("Push", self)
         self.push_action.triggered.connect(self.push_repository)
         self.remotes_action = QAction("Remotes…", self)
+        self.remotes_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
         self.remotes_action.triggered.connect(self.show_remotes)
         self.branches_action = QAction("Branches…", self)
+        self.branches_action.setShortcut(QKeySequence("Ctrl+B"))
         self.branches_action.triggered.connect(self.show_branches)
         self.identity_action = QAction("Git Author Identity…", self)
         self.identity_action.triggered.connect(self.show_git_identity)
@@ -1657,13 +2158,35 @@ class GittenWindow(QMainWindow):
         self.stage_all_action.triggered.connect(self.stage_all)
         self.unstage_all_action = QAction("Unstage All", self)
         self.unstage_all_action.triggered.connect(self.unstage_all)
+        self.commit_action = QAction("Commit Staged", self)
+        self.commit_action.setShortcut(QKeySequence("Ctrl+Enter"))
+        self.commit_action.triggered.connect(self.commit_staged)
 
+        self.focus_changes_action = QAction("Focus Changes", self)
+        self.focus_changes_action.setShortcut(QKeySequence("Ctrl+1"))
+        self.focus_changes_action.triggered.connect(lambda: self.changes_tree.setFocus())
+        self.focus_diff_action = QAction("Focus Diff", self)
+        self.focus_diff_action.setShortcut(QKeySequence("Ctrl+2"))
+        self.focus_diff_action.triggered.connect(lambda: self.diff_view.setFocus())
+        self.focus_history_action = QAction("Focus History", self)
+        self.focus_history_action.setShortcut(QKeySequence("Ctrl+3"))
+        self.focus_history_action.triggered.connect(lambda: self.history_list.setFocus())
+
+        self.documentation_action = QAction("Documentation", self)
+        self.documentation_action.setShortcut(QKeySequence("F1"))
+        self.documentation_action.triggered.connect(self.open_documentation)
         self.shortcuts_action = QAction("Keyboard Shortcuts", self)
+        self.shortcuts_action.setShortcut(QKeySequence("Ctrl+Shift+/"))
         self.shortcuts_action.triggered.connect(self.show_shortcuts)
         self.terminology_action = QAction("Git Terminology…", self)
+        self.terminology_action.setShortcut(QKeySequence("Shift+F1"))
         self.terminology_action.triggered.connect(self.show_terminology)
-        self.git_version_action = QAction("Git Version", self)
-        self.git_version_action.triggered.connect(self.show_git_version)
+        self.github_action = QAction("GitHub Repository", self)
+        self.github_action.triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://github.com/pythoine/gitten")))
+        self.issue_action = QAction("Raise an Issue", self)
+        self.issue_action.triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://github.com/pythoine/gitten/issues/new")))
         self.runtime_action = QAction("Runtime…", self)
         self.runtime_action.triggered.connect(self.show_runtime)
         self.about_action = QAction(f"About {APP_NAME}", self)
@@ -1681,11 +2204,19 @@ class GittenWindow(QMainWindow):
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction(self.init_action)
+        file_menu.addSeparator()
         file_menu.addAction(self.open_action)
         file_menu.addAction(self.clone_action)
-        file_menu.addAction(self.init_action)
+        file_menu.addAction(self.close_repository_action)
+        file_menu.addSeparator()
         self.recent_menu = file_menu.addMenu("Recent Repositories")
         self._rebuild_recent_menu()
+        self.repositories_menu = file_menu.addMenu("Repositories")
+        self.repository_action_group = QActionGroup(self)
+        self.repository_action_group.setExclusive(True)
+        self.repositories_menu.aboutToShow.connect(self._rebuild_repositories_menu)
+        self._rebuild_repositories_menu()
         file_menu.addSeparator()
         file_menu.addAction(self.open_folder_action)
         file_menu.addAction(self.refresh_action)
@@ -1715,18 +2246,27 @@ class GittenWindow(QMainWindow):
         changes_menu.addSeparator()
         changes_menu.addAction(self.stage_all_action)
         changes_menu.addAction(self.unstage_all_action)
+        changes_menu.addSeparator()
+        changes_menu.addAction(self.commit_action)
 
         view_menu = self.menuBar().addMenu("&View")
         self.theme_menu = view_menu.addMenu("Theme")
         self.theme_menu.addActions([self.theme_dark_action, self.theme_light_action, self.theme_system_action])
+        view_menu.addSeparator()
+        view_menu.addAction(self.focus_changes_action)
+        view_menu.addAction(self.focus_diff_action)
+        view_menu.addAction(self.focus_history_action)
 
         help_menu = self.menuBar().addMenu("&Help")
-        help_menu.addAction(self.shortcuts_action)
+        help_menu.addAction(self.documentation_action)
+        help_menu.addSeparator()
         help_menu.addAction(self.terminology_action)
+        help_menu.addAction(self.shortcuts_action)
         help_menu.addSeparator()
-        help_menu.addAction(self.git_version_action)
+        help_menu.addAction(self.github_action)
+        help_menu.addAction(self.issue_action)
+        help_menu.addSeparator()
         help_menu.addAction(self.runtime_action)
-        help_menu.addSeparator()
         help_menu.addAction(self.about_action)
 
     def _build_toolbar(self) -> None:
@@ -1734,8 +2274,23 @@ class GittenWindow(QMainWindow):
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.addToolBar(toolbar)
-        for action in (self.open_action, self.refresh_action, self.fetch_action, self.pull_action, self.push_action):
-            toolbar.addAction(action)
+
+        def gap(width: int) -> QWidget:
+            spacer = QWidget(toolbar)
+            spacer.setFixedWidth(width)
+            return spacer
+
+        toolbar.addAction(self.open_action)
+        toolbar.addWidget(gap(8))
+        toolbar.addAction(self.refresh_action)
+        spring = QWidget(toolbar)
+        spring.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(spring)
+        toolbar.addAction(self.fetch_action)
+        toolbar.addWidget(gap(8))
+        toolbar.addAction(self.pull_action)
+        toolbar.addWidget(gap(8))
+        toolbar.addAction(self.push_action)
 
     def _rebuild_recent_menu(self) -> None:
         if not hasattr(self, "recent_menu"):
@@ -1745,6 +2300,7 @@ class GittenWindow(QMainWindow):
         if not valid:
             action = self.recent_menu.addAction("No recent repositories")
             action.setEnabled(False)
+            self._rebuild_start_recent()
             return
         for path in valid:
             action = self.recent_menu.addAction(path)
@@ -1752,11 +2308,156 @@ class GittenWindow(QMainWindow):
         self.recent_menu.addSeparator()
         clear = self.recent_menu.addAction("Clear Recent Repositories")
         clear.triggered.connect(self.clear_recent_repositories)
+        self._rebuild_start_recent()
+
+    def _rebuild_start_recent(self) -> None:
+        if not hasattr(self, "start_recent"):
+            return
+        self.start_recent.clear()
+        valid = [path for path in self.recent_repositories if Path(path).exists()]
+        if not valid:
+            item = QListWidgetItem("No recent repositories")
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            self.start_recent.addItem(item)
+            return
+        for path in valid:
+            item = QListWidgetItem(Path(path).name or path)
+            item.setToolTip(path)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            self.start_recent.addItem(item)
+
+    def _open_start_recent(self, item: QListWidgetItem) -> None:
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if path:
+            self.open_repository(str(path))
 
     def clear_recent_repositories(self) -> None:
         self.recent_repositories.clear()
         self._rebuild_recent_menu()
+        self._rebuild_start_recent()
         self._save_preferences()
+
+    def _rebuild_repositories_menu(self) -> None:
+        if not hasattr(self, "repositories_menu"):
+            return
+        for action in self.repository_action_group.actions():
+            self.repository_action_group.removeAction(action)
+            self.repositories_menu.removeAction(action)
+            action.deleteLater()
+        self.repositories_menu.clear()
+        self.repositories_menu.addAction(self.manage_repositories_action)
+        self.repositories_menu.addSeparator()
+        repositories = self.repository_registry.repositories
+        if not repositories:
+            empty = self.repositories_menu.addAction("No registered repositories")
+            empty.setEnabled(False)
+        else:
+            active_id = self.repository_registry.active_repository_id
+            for repository in repositories:
+                action = self.repositories_menu.addAction(repository.name)
+                action.setCheckable(True)
+                self.repository_action_group.addAction(action)
+                action.setData(repository.repository_id)
+                action.setChecked(repository.repository_id == active_id)
+                action.setToolTip(str(repository.folder))
+                action.setStatusTip(str(repository.folder))
+                action.triggered.connect(
+                    lambda _checked=False, repository_id=repository.repository_id:
+                    self._select_registered_repository(repository_id)
+                )
+        self._rebuild_start_repositories()
+        self._update_repository_navigation_actions()
+
+    def _update_repository_navigation_actions(self) -> None:
+        enabled = bool(self.repository_registry.repositories) and not self._git_busy()
+        self.previous_repository_action.setEnabled(enabled)
+        self.next_repository_action.setEnabled(enabled)
+
+    def _navigate_repository(self, direction: int) -> None:
+        if self._git_busy() or direction not in (-1, 1):
+            return
+        records = self.repository_registry.repositories
+        if not records:
+            return
+        active_id = self.repository_registry.active_repository_id
+        current = next((index for index, record in enumerate(records)
+                        if record.repository_id == active_id), None)
+        if current is None:
+            target = 0 if direction > 0 else len(records) - 1
+        else:
+            target = current + direction
+        if 0 <= target < len(records):
+            self._open_registered_repository(records[target].repository_id)
+
+    def _select_registered_repository(self, repository_id: str) -> None:
+        try:
+            self._open_registered_repository(repository_id)
+        finally:
+            # Qt checks the clicked radio action before opening. If opening
+            # failed, return the selection to the actual active repository.
+            active_id = self.repository_registry.active_repository_id
+            for action in self.repository_action_group.actions():
+                action.setChecked(action.data() == active_id)
+
+    def _rebuild_start_repositories(self) -> None:
+        if not hasattr(self, "start_repositories"):
+            return
+        self.start_repositories.clear()
+        repositories = self.repository_registry.repositories
+        if not repositories:
+            item = QListWidgetItem("No registered repositories")
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            self.start_repositories.addItem(item)
+            return
+        active_id = self.repository_registry.active_repository_id
+        for repository in repositories:
+            suffix = "  [Active]" if repository.repository_id == active_id else ""
+            if not repository.folder.is_dir():
+                suffix += "  [Folder unavailable]"
+            item = QListWidgetItem(f"{repository.name}{suffix}")
+            item.setToolTip(str(repository.folder))
+            item.setData(Qt.ItemDataRole.UserRole, repository.repository_id)
+            self.start_repositories.addItem(item)
+
+    def _open_start_registered(self, item: QListWidgetItem) -> None:
+        repository_id = item.data(Qt.ItemDataRole.UserRole)
+        if repository_id:
+            self._open_registered_repository(str(repository_id))
+
+    def _open_registered_repository(self, repository_id: str) -> None:
+        if self._git_busy():
+            return
+        repository = self.repository_registry.get(repository_id)
+        if repository is None:
+            return
+        if not repository.folder.is_dir():
+            QMessageBox.warning(
+                self,
+                app_dialog_title("Repository Folder Unavailable"),
+                "Relink this Repository to an available folder before opening it.",
+            )
+            return
+        try:
+            repo = GitRepository(repository.folder)
+            if repo.root != repository.folder:
+                raise GitError("The registered folder is no longer the repository root. Relink it in Manage Repositories.")
+        except (GitError, OSError, subprocess.SubprocessError) as exc:
+            self.show_git_error(exc)
+            return
+        self._activate_repository(repo)
+
+    def _persist_repository_registry(self) -> None:
+        try:
+            self._save_preferences()
+        except OSError as exc:
+            self.show_git_error(exc)
+        self._rebuild_repositories_menu()
+
+    def show_repositories(self) -> None:
+        dialog = RepositoriesDialog(self.repository_registry, self)
+        dialog.registry_changed.connect(self._persist_repository_registry)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_repository_id:
+            self._open_registered_repository(dialog.selected_repository_id)
 
     # ---------- repository lifecycle ----------
     def choose_repository(self) -> None:
@@ -1803,26 +2504,27 @@ class GittenWindow(QMainWindow):
         self._update_repository_state()
 
     def initialize_repository(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, app_dialog_title("Initialize Repository"), str(Path.home()))
+        path = QFileDialog.getExistingDirectory(self, app_dialog_title("Initialise Repository"), str(Path.home()))
         if not path:
             return
         try:
             repo = GitRepository.init(path)
-        except GitError as exc:
+        except (GitError, OSError, subprocess.SubprocessError) as exc:
             self.show_git_error(exc)
             return
-        self.repository = repo
-        self._remember_repository(repo.root)
-        self.refresh_repository()
+        self._activate_repository(repo)
+        self._offer_initialised_repository_remote(repo)
+
+    def _offer_initialised_repository_remote(self, repo: GitRepository) -> None:
         try:
             has_remotes = bool(repo.remotes())
         except GitError:
             has_remotes = False
         if not has_remotes:
             prompt = QMessageBox(self)
-            prompt.setWindowTitle(app_dialog_title("Repository Initialized"))
+            prompt.setWindowTitle(app_dialog_title("Repository Initialised"))
             prompt.setIcon(QMessageBox.Icon.Information)
-            prompt.setText("Repository initialized successfully.")
+            prompt.setText("Repository initialised successfully.")
             prompt.setInformativeText("Would you like to configure a remote now?")
             later = prompt.addButton("Later", QMessageBox.ButtonRole.RejectRole)
             add = prompt.addButton("Add Remote…", QMessageBox.ButtonRole.AcceptRole)
@@ -1832,15 +2534,72 @@ class GittenWindow(QMainWindow):
                 self.show_remotes(start_add=True)
 
     def open_repository(self, path: str | Path, quiet: bool = False) -> None:
+        if self._git_busy():
+            return
         try:
-            repo = GitRepository(path)
-        except (GitError, OSError) as exc:
+            repo, initialised = resolve_repository(self, path, allow_initialise=not quiet)
+        except (GitError, OSError, subprocess.SubprocessError) as exc:
             if not quiet:
                 self.show_git_error(exc)
             return
-        self.repository = repo
+        if repo is not None:
+            self._activate_repository(repo)
+            if initialised:
+                self._offer_initialised_repository_remote(repo)
+
+    def _activate_repository(self, repo: GitRepository) -> None:
+        if self.repository is None or self.repository.root != repo.root:
+            self._reset_repository_session()
+            self.repository = repo
+        registered = self.repository_registry.add_folder(repo.root)
+        self.repository_registry.set_active(registered.repository_id)
         self._remember_repository(repo.root)
+        self._update_repository_state()
         self.refresh_repository()
+
+    def _reset_repository_session(self) -> None:
+        """Clear all repository-bound UI before displaying another repository."""
+        # Invalidate in-flight read callbacks and detach the previous monitor.
+        self._repository_refresh_token += 1
+        self._working_refresh_token += 1
+        self._diff_token += 1
+        self._history_token += 1
+        if self.branch_dialog is not None:
+            self.branch_dialog.close()
+        if self.remotes_dialog is not None:
+            self.remotes_dialog.close()
+        self.repository = None
+        self.repository_registry.set_active("")
+        self.monitor_debounce.stop()
+        self._configure_repository_monitor()
+        self._monitor_signature = ()
+        self._selected_change = None
+        self._selected_mode = "unstaged"
+        self._diff_hunks = []
+        self._current_hunk_index = -1
+        self._current_changes = []
+        self._selected_history_oid = None
+        self._selected_history_path = None
+        self._diff_context = "changes"
+        for widget in (self.changes_tree, self.history_list, self.history_files, self.branch_combo):
+            was_blocked = widget.blockSignals(True)
+            widget.clear()
+            widget.blockSignals(was_blocked)
+        self.commit_message.clear()
+        self.diff_title.setText("Diff")
+        self.diff_view.setPlainText("Select one or more changed files.")
+        self._update_hunk_controls()
+        self._update_history_buttons()
+        self._update_change_buttons()
+
+    def close_repository(self) -> None:
+        """Close the current repository session without changing repository data."""
+        if self.repository is None or self._git_busy():
+            return
+        self._reset_repository_session()
+        self._rebuild_repositories_menu()
+        self._update_repository_state()
+        self._save_preferences()
 
     def refresh_repository(self) -> None:
         repo = self.repository
@@ -1904,8 +2663,8 @@ class GittenWindow(QMainWindow):
         self._run_background(repo.status, apply)
 
     def _populate_changes(self, changes: list[Change], *, preserve_selection: bool) -> None:
+        self._current_changes = list(changes)
         selected_keys: set[tuple[str, str]] = set()
-        active_tab = self.left_tabs.currentIndex()
         if preserve_selection:
             for change, mode in self._selected_change_entries():
                 selected_keys.add((change.path, mode))
@@ -1957,18 +2716,20 @@ class GittenWindow(QMainWindow):
             self.changes_tree.clearSelection()
             for item in restore_items:
                 item.setSelected(True)
-            if active_tab == 0:
+            if self._diff_context == "changes":
                 self._change_selected()
-                QTimer.singleShot(0, lambda value=scroll: self.diff_view.verticalScrollBar().setValue(value))
+                repo = self.repository
+                QTimer.singleShot(0, lambda value=scroll: self.diff_view.verticalScrollBar().setValue(value)
+                                  if self.repository is repo else None)
             else:
                 self._change_selected(update_diff=False)
-                self.left_tabs.setCurrentIndex(active_tab)
         else:
             self._selected_change = None
             self._diff_hunks = []
             self._current_hunk_index = -1
-            self.diff_title.setText("Diff")
-            self.diff_view.setPlainText("Working tree clean." if not changes else "Select one or more changed files.")
+            if self._diff_context == "changes":
+                self.diff_title.setText("Diff")
+                self.diff_view.setPlainText("Working tree clean." if not changes else "Select one or more changed files.")
             self._update_hunk_controls()
             self._update_change_buttons()
 
@@ -2029,7 +2790,14 @@ class GittenWindow(QMainWindow):
     def _git_busy(self) -> bool:
         return self._local_mutation_busy or self.git_process.state() != QProcess.ProcessState.NotRunning
 
+    def _update_window_title(self) -> None:
+        if self.repository is not None:
+            self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")
+        else:
+            self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
+
     def _update_repository_state(self) -> None:
+        self._update_window_title()
         has_repo = self.repository is not None
         busy = self._git_busy()
         has_remotes = False
@@ -2043,7 +2811,11 @@ class GittenWindow(QMainWindow):
         self.init_action.setEnabled(not busy)
         if hasattr(self, "recent_menu"):
             self.recent_menu.setEnabled(not busy)
-        for action in (self.refresh_action, self.open_folder_action, self.branches_action, self.identity_action, self.authentication_action, self.stage_all_action, self.unstage_all_action):
+        if hasattr(self, "repositories_menu"):
+            self.repositories_menu.setEnabled(not busy)
+        self.manage_repositories_action.setEnabled(not busy)
+        self._update_repository_navigation_actions()
+        for action in (self.close_repository_action, self.refresh_action, self.open_folder_action, self.branches_action, self.identity_action, self.authentication_action, self.stage_all_action, self.unstage_all_action, self.focus_changes_action, self.focus_diff_action, self.focus_history_action):
             action.setEnabled(has_repo and not busy)
         self.remotes_action.setEnabled(has_repo and not busy)
         for action in (self.fetch_action, self.pull_action, self.push_action):
@@ -2054,9 +2826,17 @@ class GittenWindow(QMainWindow):
         if self.remotes_dialog is not None:
             self.remotes_dialog.setEnabled(has_repo and not busy)
         self.commit_message.setEnabled(has_repo and not busy)
-        self.commit_button.setEnabled(has_repo and not busy)
+        self._update_commit_state()
+        if hasattr(self, "central_stack"):
+            self.central_stack.setCurrentWidget(self.workspace_page if has_repo else self.start_page)
+        if hasattr(self, "start_open_button"):
+            for button in (self.start_open_button, self.start_clone_button, self.start_init_button, self.start_manage_repositories_button):
+                button.setEnabled(not busy)
         if not has_repo:
+            self._current_changes = []
             self.repo_label.setText("No repository open")
+            self.repo_path_label.setText("")
+            self.branch_state_label.setText("")
             self.branch_combo.clear()
             self.changes_tree.clear()
             self.history_list.clear()
@@ -2074,7 +2854,10 @@ class GittenWindow(QMainWindow):
             summary = self.repository.branch_summary()
         except GitError:
             summary = self.repository.branch()
-        self.repo_label.setText(f"{self.repository.name}  —  {self.repository.root}")
+        self.repo_label.setText(self.repository.name)
+        self.repo_path_label.setText(str(self.repository.root))
+        self.repo_path_label.setToolTip(str(self.repository.root))
+        self.branch_state_label.setText(summary)
         if busy:
             self.statusBar().showMessage("Cloning…" if self._network_kind == "clone" else f"{self._network_action or 'Git operation'} in progress…")
         else:
@@ -2101,11 +2884,17 @@ class GittenWindow(QMainWindow):
         return result
 
     def _change_selected(self, *, update_diff: bool = True) -> None:
+        if update_diff:
+            self._diff_context = "changes"
+            self._diff_token += 1
         entries = self._selected_change_entries()
         self._selected_change = None
         self._diff_hunks = []
         self._current_hunk_index = -1
         if not entries:
+            if update_diff:
+                self.diff_title.setText("Diff")
+                self.diff_view.setPlainText("Select one or more changed files." if self._current_changes else "Working tree clean.")
             self._update_hunk_controls()
             self._update_change_buttons()
             return
@@ -2114,29 +2903,26 @@ class GittenWindow(QMainWindow):
         self._selected_mode = mode
         if len(entries) > 1:
             if update_diff:
-                self.diff_title.setText(f"{len(entries)} changes selected")
-                self.diff_view.setPlainText(
-                    "Batch selection. Stage, Unstage or Discard will operate on the eligible selected paths.\n\n"
-                    "Select a single file to inspect its diff or work with individual hunks."
-                )
-                self.left_tabs.setCurrentIndex(0)
+                counts = {mode: sum(1 for _change, selected_mode in entries if selected_mode == mode) for mode in {entry_mode for _change, entry_mode in entries}}
+                labels = {"staged": "staged", "unstaged": "changed", "untracked": "untracked", "conflicted": "conflicted"}
+                detail = " · ".join(f"{counts[mode]} {labels.get(mode, mode)}" for mode in ("staged", "unstaged", "untracked", "conflicted") if counts.get(mode))
+                self.diff_title.setText(f"{len(entries)} selected" + (f" · {detail}" if detail else ""))
+                self.diff_view.setPlainText("Select one file to inspect its diff or work with individual hunks.")
             self._update_hunk_controls()
             self._update_change_buttons()
             return
         if update_diff:
-            self._diff_token += 1
             token = self._diff_token
             repo = self.repository
             label = {"unstaged": "Working diff", "staged": "Staged diff", "untracked": "Untracked", "conflicted": "Conflict"}.get(mode, mode.capitalize())
             paths = f"{change.original_path} → {change.path}" if change.original_path else change.path
             self.diff_title.setText(f"{label} — {paths}")
             self.diff_view.setPlainText("Loading diff…")
-            self.left_tabs.setCurrentIndex(0)
             if repo is not None:
                 def load_diff():
                     return repo.diff(change, mode), repo.diff_hunks(change, mode)
                 def apply_diff(result) -> None:
-                    if token != self._diff_token or self.repository is not repo:
+                    if token != self._diff_token or self.repository is not repo or self._diff_context != "changes":
                         return
                     current = self._selected_change_entries()
                     if len(current) != 1 or current[0][0].path != change.path or current[0][1] != mode:
@@ -2146,16 +2932,23 @@ class GittenWindow(QMainWindow):
                     self._current_hunk_index = 0 if hunks else -1
                     self.diff_view.setPlainText(text)
                     self._update_hunk_controls()
-                self._run_background(load_diff, apply_diff, on_error=lambda exc: self.diff_view.setPlainText(str(exc)))
+                self._run_background(load_diff, apply_diff, on_error=lambda exc: self.diff_view.setPlainText(str(exc))
+                                     if token == self._diff_token and self._diff_context == "changes" else None)
         self._update_hunk_controls()
         self._update_change_buttons()
 
     def _history_selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
+        self._diff_context = "history"
+        self._history_token += 1
+        was_blocked = self.history_files.blockSignals(True)
         self.history_files.clear()
+        self.history_files.blockSignals(was_blocked)
         self._selected_history_oid = None
         self._selected_history_path = None
         self._update_history_buttons()
         if current is None or self.repository is None:
+            self.diff_title.setText("Diff")
+            self.diff_view.setPlainText("Select a commit to inspect its diff.")
             return
         self._selected_change = None
         self._diff_hunks = []
@@ -2167,9 +2960,8 @@ class GittenWindow(QMainWindow):
             return
         self._selected_history_oid = str(oid)
         repo = self.repository
-        self._history_token += 1
         token = self._history_token
-        self.diff_title.setText(f"Commit — {str(oid)[:12]}")
+        self.diff_title.setText(f"Commit {str(oid)[:12]} — {current.text().splitlines()[0].split("  ", 1)[-1]}")
         self.diff_view.setPlainText("Loading commit…")
         def load():
             return repo.show_commit(str(oid)), repo.commit_files(str(oid))
@@ -2183,11 +2975,14 @@ class GittenWindow(QMainWindow):
                 item = QTreeWidgetItem([changed.status, display])
                 item.setData(0, Qt.ItemDataRole.UserRole, changed.path)
                 self.history_files.addTopLevelItem(item)
-            self.diff_view.setPlainText(text)
+            if self._diff_context == "history":
+                self.diff_view.setPlainText(text)
             self._update_history_buttons()
-        self._run_background(load, apply, on_error=lambda exc: self.diff_view.setPlainText(str(exc)))
+        self._run_background(load, apply, on_error=lambda exc: self.diff_view.setPlainText(str(exc))
+                             if token == self._history_token and self._diff_context == "history" else None)
 
     def _history_file_selected(self, current: QTreeWidgetItem | None, _previous: QTreeWidgetItem | None) -> None:
+        self._diff_context = "history"
         self._selected_history_path = None
         if current is None or self.repository is None or not self._selected_history_oid:
             self._update_history_buttons(); return
@@ -2199,18 +2994,31 @@ class GittenWindow(QMainWindow):
         repo = self.repository
         self._history_token += 1
         token = self._history_token
-        self.diff_title.setText(f"Commit file — {self._selected_history_path}")
+        self.diff_title.setText(f"Commit {oid[:12]} → {self._selected_history_path}")
         self.diff_view.setPlainText("Loading commit file…")
         def apply(text) -> None:
-            if self.repository is repo and token == self._history_token and self._selected_history_oid == oid and self._selected_history_path == str(path):
+            if self.repository is repo and token == self._history_token and self._selected_history_oid == oid and self._selected_history_path == str(path) and self._diff_context == "history":
                 self.diff_view.setPlainText(text)
-        self._run_background(lambda: repo.show_commit_file(oid, str(path)), apply, on_error=lambda exc: self.diff_view.setPlainText(str(exc)))
+        self._run_background(lambda: repo.show_commit_file(oid, str(path)), apply, on_error=lambda exc: self.diff_view.setPlainText(str(exc))
+                             if token == self._history_token and self._diff_context == "history" and self._selected_history_path == str(path) else None)
         self._update_history_buttons()
 
     def _update_history_buttons(self) -> None:
         busy = self._git_busy()
         self.restore_history_file_button.setEnabled(bool(self.repository and self._selected_history_oid and self._selected_history_path and not busy))
         self.revert_commit_button.setEnabled(bool(self.repository and self._selected_history_oid and not busy))
+
+    def _update_commit_state(self) -> None:
+        staged_count = len({change.path for change in self._current_changes if change.staged and not change.conflicted})
+        busy = self._git_busy()
+        has_message = bool(self.commit_message.text().strip()) if hasattr(self, "commit_message") else False
+        can_commit = bool(self.repository and not busy and staged_count and has_message)
+        if hasattr(self, "commit_button"):
+            self.commit_button.setText(f"Commit {staged_count} file" + ("s" if staged_count != 1 else "") if staged_count else "Commit Staged")
+            self.commit_button.setEnabled(can_commit)
+        if hasattr(self, "commit_action"):
+            self.commit_action.setText(f"Commit {staged_count} file" + ("s" if staged_count != 1 else "") if staged_count else "Commit Staged")
+            self.commit_action.setEnabled(can_commit)
 
     def _update_change_buttons(self) -> None:
         entries = self._selected_change_entries()
@@ -2219,6 +3027,12 @@ class GittenWindow(QMainWindow):
         can_unstage = has_repo and bool(self._unique_paths(entries, {"staged"}))
         can_discard = has_repo and bool(entries) and all(mode in {"unstaged", "untracked"} for _change, mode in entries)
         can_resolve = has_repo and len(entries) == 1 and entries[0][1] == "conflicted"
+        stage_count = len(self._unique_paths(entries, {"unstaged", "untracked", "conflicted"}))
+        unstage_count = len(self._unique_paths(entries, {"staged"}))
+        discard_count = len({change.path for change, _mode in entries}) if can_discard else 0
+        self.stage_button.setText(f"Stage {stage_count}" if stage_count > 1 else "Stage")
+        self.unstage_button.setText(f"Unstage {unstage_count}" if unstage_count > 1 else "Unstage")
+        self.discard_button.setText(f"Discard {discard_count}…" if discard_count > 1 else "Discard…")
         self.stage_button.setEnabled(can_stage)
         self.unstage_button.setEnabled(can_unstage)
         self.discard_button.setEnabled(can_discard)
@@ -2228,11 +3042,13 @@ class GittenWindow(QMainWindow):
         self.resolve_conflict_action.setEnabled(can_resolve)
         self._update_hunk_controls()
         self._update_history_buttons()
+        self._update_commit_state()
 
     def _update_hunk_controls(self) -> None:
         count = len(self._diff_hunks)
         valid = 0 <= self._current_hunk_index < count
         self.hunk_label.setText(f"Hunk {self._current_hunk_index + 1} of {count}" if valid else "No hunk")
+        self.hunk_controls.setVisible(bool(count))
         self.previous_hunk_button.setEnabled(valid and self._current_hunk_index > 0)
         self.next_hunk_button.setEnabled(valid and self._current_hunk_index + 1 < count)
         busy = self._git_busy()
@@ -2405,6 +3221,9 @@ class GittenWindow(QMainWindow):
         if self.repository is None:
             return
         message = self.commit_message.text()
+        staged_count = len({change.path for change in self._current_changes if change.staged and not change.conflicted})
+        if not message.strip() or not staged_count:
+            return
         try:
             output = self.repository.commit(message)
         except GitError as exc:
@@ -2703,12 +3522,26 @@ class GittenWindow(QMainWindow):
             return
         if self.theme == "system":
             app.setStyleSheet("")
+        else:
+            path = self.runtime_paths.theme_paths.get(self.theme)
+            try:
+                app.setStyleSheet(path.read_text(encoding="utf-8") if path else "")
+            except OSError:
+                app.setStyleSheet("")
+        if self.shortcuts_dialog is not None:
+            self._apply_shortcuts_dialog_theme(self.shortcuts_dialog)
+
+    def _apply_shortcuts_dialog_theme(self, dialog: QDialog) -> None:
+        # Only the supplied Nuxpad dialog-specific rules are transplanted.
+        # System appearance and the rest of gitten's shell remain unchanged.
+        if self.theme == "system":
+            dialog.setStyleSheet("")
             return
-        path = self.runtime_paths.theme_paths.get(self.theme)
+        path = self.runtime_paths.resource_root / "styles" / f"keyboard-shortcuts-{self.theme}.qss"
         try:
-            app.setStyleSheet(path.read_text(encoding="utf-8") if path else "")
+            dialog.setStyleSheet(path.read_text(encoding="utf-8"))
         except OSError:
-            app.setStyleSheet("")
+            dialog.setStyleSheet("")
 
     def _git_version_text(self) -> str:
         if self.repository is not None:
@@ -2734,29 +3567,180 @@ class GittenWindow(QMainWindow):
             return "Git version could not be read."
         return (proc.stdout or proc.stderr).strip() or "Git version could not be read."
 
-    def show_git_version(self) -> None:
-        QMessageBox.information(self, app_dialog_title("Git Version"), self._git_version_text())
+    def _shortcut_catalog(self):
+        """Return assigned shortcuts grouped by the live gitten AppMenu taxonomy."""
+        def collect(menu):
+            entries = []
+            for action in menu.actions():
+                submenu = action.menu()
+                if submenu is not None:
+                    entries.extend(collect(submenu))
+                    continue
+                if action.isSeparator():
+                    continue
+                shortcut = action.shortcut().toString(
+                    QKeySequence.SequenceFormat.NativeText
+                ).strip()
+                if shortcut:
+                    entries.append((action.text(), action))
+            return entries
+
+        catalog = {}
+        for action in self.menuBar().actions():
+            menu = action.menu()
+            if menu is not None:
+                catalog[action.text().replace("&", "")] = collect(menu)
+        # These two window shortcuts intentionally have no extra menu rows.
+        catalog["File"].extend((action.text(), action) for action in (
+            self.previous_repository_action, self.next_repository_action))
+        return catalog
 
     def show_shortcuts(self) -> None:
+        """Show the live shortcut inventory with searchable fuzzy filtering."""
         if self.shortcuts_dialog is not None:
-            self.shortcuts_dialog.show(); self.shortcuts_dialog.raise_(); self.shortcuts_dialog.activateWindow(); return
+            self.shortcuts_dialog.show()
+            self.shortcuts_dialog.raise_()
+            self.shortcuts_dialog.activateWindow()
+            return
+
         dialog = QDialog(self)
+        dialog.setObjectName("keyboardShortcutsDialog")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         dialog.setWindowTitle(app_dialog_title("Keyboard Shortcuts"))
+        dialog.setWindowIcon(self.windowIcon())
         dialog.setModal(False)
-        layout = QFormLayout(dialog)
-        for key, action in (
-            ("Ctrl+O", "Open Repository"),
-            ("F5", "Refresh"),
-            ("Enter", "Commit when focus is in Commit message"),
-            ("Double-click changed file", "Open with desktop default application"),
-        ):
-            layout.addRow(key, QLabel(action, dialog))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
-        buttons.rejected.connect(dialog.close)
-        layout.addRow(buttons)
-        dialog.finished.connect(lambda _result: setattr(self, "shortcuts_dialog", None))
+        dialog.resize(700, 560)
+
+        outer = QVBoxLayout(dialog)
+        filter_row = QHBoxLayout()
+
+        search = QLineEdit(dialog)
+        search.setPlaceholderText("Search commands or shortcuts")
+        search.setClearButtonEnabled(True)
+        search.setAccessibleName("Search keyboard shortcuts")
+
+        catalog = self._shortcut_catalog()
+        category = QComboBox(dialog)
+        category.setObjectName("keyboardShortcutsMenu")
+        category.setAccessibleName("Shortcut menu")
+        category.addItems(["All", *catalog.keys()])
+        category.setCurrentIndex(0)
+
+        filter_row.addWidget(search, 1)
+        filter_row.addWidget(QLabel("Menu:", dialog))
+        filter_row.addWidget(category)
+        outer.addLayout(filter_row)
+
+        rows = []
+        seen = set()
+        for menu_name, entries in catalog.items():
+            for label, action in entries:
+                shortcut = action.shortcut().toString(
+                    QKeySequence.SequenceFormat.NativeText
+                )
+                clean_label = label.replace("&", "").replace("…", "").strip()
+                if not shortcut or not clean_label or (clean_label, shortcut) in seen:
+                    continue
+                seen.add((clean_label, shortcut))
+                rows.append(
+                    (
+                        menu_name,
+                        clean_label,
+                        shortcut,
+                        clean_label.casefold(),
+                        shortcut_tokens(shortcut),
+                    )
+                )
+        rows.sort(key=lambda row: row[1].casefold())
+
+        table = QTableWidget(len(rows), 2, dialog)
+        dialog.table = table
+        table.setAlternatingRowColors(True)
+        table.setHorizontalHeaderLabels(["Command", "Shortcut"])
+        table.horizontalHeader().setStretchLastSection(True)
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        for row_index, (
+            _menu_name,
+            label,
+            shortcut,
+            _label_search,
+            _shortcut_tokens_value,
+        ) in enumerate(rows):
+            table.setItem(row_index, 0, QTableWidgetItem(label))
+            table.setItem(row_index, 1, QTableWidgetItem(shortcut))
+        table.resizeColumnsToContents()
+        outer.addWidget(table, 1)
+
+        no_matches = QLabel("No matching shortcuts.", dialog)
+        no_matches.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        no_matches.hide()
+        outer.addWidget(no_matches)
+
+        def apply_filter():
+            query = search.text().strip().casefold()
+            selected = category.currentText()
+            any_visible = False
+            for row_index, (
+                menu_name,
+                _label,
+                _shortcut,
+                label_search,
+                shortcut_tokens_value,
+            ) in enumerate(rows):
+                row_visible = (
+                    (selected == "All" or selected == menu_name)
+                    and (
+                        not query
+                        or query in label_search
+                        or shortcut_query_matches(query, shortcut_tokens_value)
+                    )
+                )
+                table.setRowHidden(row_index, not row_visible)
+                any_visible = any_visible or row_visible
+            table.setVisible(any_visible)
+            no_matches.setVisible(not any_visible)
+
+        search.textChanged.connect(apply_filter)
+        category.currentTextChanged.connect(apply_filter)
+        apply_filter()
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok,
+            dialog,
+        )
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_button is not None:
+            ok_button.setText("OK")
+        buttons.accepted.connect(dialog.close)
+        outer.addWidget(buttons)
+
+        dialog.finished.connect(
+            lambda _result: setattr(self, "shortcuts_dialog", None)
+        )
         self.shortcuts_dialog = dialog
+        self._apply_shortcuts_dialog_theme(dialog)
         dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+
+
+    def open_documentation(self) -> None:
+        """Open the local copy of the canonical source-root README.md."""
+        readme = self.runtime_paths.documentation_path
+        if not readme.is_file():
+            QMessageBox.warning(
+                self, app_dialog_title("Documentation Not Found"),
+                f"The bundled README.md could not be found:\n{readme}",
+            )
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(readme))):
+            QMessageBox.warning(
+                self, app_dialog_title("Documentation"),
+                f"The bundled README.md could not be opened:\n{readme}",
+            )
 
     def show_terminology(self) -> None:
         if self.terminology_dialog is not None:
@@ -2783,8 +3767,11 @@ class GittenWindow(QMainWindow):
         text = (proc.stdout or proc.stderr).strip()
         return text.splitlines()[0] if text else "GitHub CLI version could not be read."
 
-    def _runtime_rows(self) -> tuple[tuple[str, str], ...]:
+    def _runtime_git_rows(self) -> tuple[tuple[str, str], ...]:
         git_path = shutil.which("git") or "Not found on PATH"
+        return (("Git Version", self._git_version_text()), ("Git executable", git_path))
+
+    def _runtime_rows(self) -> tuple[tuple[str, str], ...]:
         gh_path = github_cli_path() or "Not found on PATH"
         return (
             ("Application", f"{APP_NAME} {APP_VERSION}"),
@@ -2792,8 +3779,7 @@ class GittenWindow(QMainWindow):
             ("Python", platform.python_version()),
             ("PyQt6", PYQT_VERSION_STR),
             ("Qt", QT_VERSION_STR),
-            ("Git", self._git_version_text()),
-            ("Git executable", git_path),
+            *self._runtime_git_rows(),
             ("GitHub CLI", self._github_cli_version_text()),
             ("GitHub CLI executable", gh_path),
             ("Python executable", sys.executable),
@@ -2803,6 +3789,8 @@ class GittenWindow(QMainWindow):
 
     def show_runtime(self) -> None:
         if self.runtime_dialog is not None:
+            for label_text, value in self._runtime_git_rows():
+                self.runtime_dialog.git_labels[label_text].setText(value)
             self.runtime_dialog.show(); self.runtime_dialog.raise_(); self.runtime_dialog.activateWindow(); return
         dialog = QDialog(self)
         dialog.setWindowTitle(app_dialog_title("Runtime"))
@@ -2816,8 +3804,11 @@ class GittenWindow(QMainWindow):
         layout.addWidget(intro)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        dialog.git_labels = {}
         for label_text, value in self._runtime_rows():
             value_label = QLabel(value, dialog)
+            if label_text in ("Git Version", "Git executable"):
+                dialog.git_labels[label_text] = value_label
             value_label.setWordWrap(True)
             value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             form.addRow(f"{label_text}:", value_label)
@@ -2830,20 +3821,29 @@ class GittenWindow(QMainWindow):
         dialog.show()
 
     def show_about(self) -> None:
+        """Show the Nuxpad-convention modeless About dialog."""
+        if self.about_dialog is not None:
+            self.about_dialog.show()
+            self.about_dialog.raise_()
+            self.about_dialog.activateWindow()
+            return
+
         dialog = QDialog(self)
-        dialog.setWindowTitle(app_dialog_title(f"About {APP_NAME}"))
+        dialog.setWindowTitle(f"About {APP_NAME} {APP_VERSION}")
+        dialog.setWindowIcon(self.windowIcon())
+        dialog.setModal(False)
         dialog.setMinimumWidth(390)
+
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(24, 22, 24, 18)
         layout.setSpacing(10)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        icon_label = QLabel(dialog)
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo_label = QLabel(dialog)
+        logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if self.runtime_paths.icon_path.is_file():
             pixmap = QPixmap(str(self.runtime_paths.icon_path))
             if not pixmap.isNull():
-                icon_label.setPixmap(
+                logo_label.setPixmap(
                     pixmap.scaled(
                         112,
                         112,
@@ -2851,56 +3851,54 @@ class GittenWindow(QMainWindow):
                         Qt.TransformationMode.SmoothTransformation,
                     )
                 )
-        layout.addWidget(icon_label)
+                layout.addWidget(logo_label)
 
         title = QLabel(f"<h2>{APP_NAME}</h2>", dialog)
+        title.setTextFormat(Qt.TextFormat.RichText)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
+
         version = QLabel(f"Version {APP_VERSION}", dialog)
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(version)
 
+        tagline = QLabel("<b>Friendly. Fast. Focused.</b>", dialog)
+        tagline.setTextFormat(Qt.TextFormat.RichText)
+        tagline.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(tagline)
+
         description = QLabel(
-            "A small, focused desktop Git client for reviewing changes, "
-            "creating meaningful checkpoints and publishing Git history.",
+            "A lightweight desktop Git client for reviewing changes, creating commits, "
+            "managing repositories and publishing Git history through the system Git implementation.",
             dialog,
         )
         description.setWordWrap(True)
         description.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(description)
 
-        project = QLabel(
-            '<a href="https://github.com/pythoine/gitten">gitten project on GitHub</a>',
+        configuration_path = str(self.runtime_paths.config_path).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        details = QLabel(
+            '<a href="https://github.com/pythoine/gitten">https://github.com/pythoine/gitten</a><br>'
+            "Built with Python and PyQt6.<br>"
+            f"<b>Configuration:</b> {configuration_path}<br><br>"
+            "Copyright © 2026 Bruno Machado<br>"
+            '[<a href="https://github.com/brunonlinespace/">https://github.com/brunonlinespace/</a>]<br>'
+            "Licensed under the GNU General Public License v3 or later.",
             dialog,
         )
-        project.setOpenExternalLinks(True)
-        project.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(project)
+        details.setTextFormat(Qt.TextFormat.RichText)
+        details.setWordWrap(True)
+        details.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        details.setOpenExternalLinks(True)
+        details.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        layout.addWidget(details)
 
-        built_on = QLabel(
-            f"Built on Python {platform.python_version()} · PyQt6 {PYQT_VERSION_STR} · Qt {QT_VERSION_STR}",
-            dialog,
-        )
-        built_on.setWordWrap(True)
-        built_on.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(built_on)
-        runtime = QLabel(f"Runtime: {self.runtime_paths.runtime_label}", dialog)
-        runtime.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(runtime)
-
-        copyright_label = QLabel(
-            '© 2026 Bruno Machado · <a href="https://github.com/brunonlinespace">brunonlinespace</a><br>'
-            'Licensed under the GNU GPLv3 or later.',
-            dialog,
-        )
-        copyright_label.setOpenExternalLinks(True)
-        copyright_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(copyright_label)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok, dialog)
-        buttons.accepted.connect(dialog.accept)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok, parent=dialog)
+        buttons.accepted.connect(dialog.close)
         layout.addWidget(buttons)
-        dialog.exec()
+        dialog.finished.connect(lambda _result: setattr(self, "about_dialog", None))
+        self.about_dialog = dialog
+        dialog.show()
 
     def show_git_error(self, error: object) -> None:
         QMessageBox.warning(self, app_dialog_title("Git Error"), str(error))
@@ -2940,7 +3938,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     app = QApplication(sys.argv[:1] + ([] if argv is None else argv))
     app.setApplicationName(APP_NAME)
-    app.setApplicationDisplayName(APP_NAME)
+    app.setApplicationDisplayName(f"{APP_NAME} {APP_VERSION}")
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("brunonlinespace")
     app.setDesktopFileName("gitten")

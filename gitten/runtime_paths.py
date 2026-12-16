@@ -53,6 +53,20 @@ class RuntimePaths:
         )
 
     @property
+    def documentation_path(self) -> Path:
+        """Locate the exact source-root README in portable or bundled layouts."""
+        candidates = [self.launcher_root / "README.md"]
+        if self.running_frozen:
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                candidates.append(Path(meipass).resolve() / "README.md")
+            candidates.append(Path(sys.executable).resolve().parent / "README.md")
+        appdir = os.environ.get("APPDIR")
+        if self.running_as_appimage and appdir:
+            candidates.append(Path(appdir).resolve() / "usr/share/doc/gitten/README.md")
+        return next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
+
+    @property
     def icon_path(self) -> Path:
         return self.resource_root / "icons" / "gitten.png"
 

@@ -167,7 +167,7 @@ class GitBackendTests(unittest.TestCase):
     def _make_bare_remote(self, name: str = "remote.git") -> Path:
         remote = Path(self.temp.name) / name
         subprocess.run(
-            [self.repo.git_executable, "init", "--bare", str(remote)],
+            [self.repo.git_executable, "init", "--bare", "--initial-branch=main", str(remote)],
             check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         return remote
@@ -382,7 +382,7 @@ class GitBackendTests(unittest.TestCase):
 
     def test_identity_local_global_and_clear_override(self) -> None:
         config = Path(self.temp.name) / "global.gitconfig"
-        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}, clear=False):
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}, clear=False):
             self.repo.clear_local_identity()
             identity = self.repo.identity()
             self.assertFalse(identity.configured)

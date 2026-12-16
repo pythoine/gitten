@@ -1,0 +1,429 @@
+"""Regression tests for the 0.1.5 registration and repository-switch corrective."""
+from __future__ import annotations
+
+import ast
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from enum import IntFlag
+from unittest.mock import Mock, patch
+
+from gitten.git_backend import GitError, GitRepository, NotGitRepositoryError
+from gitten.repository_registry import RepositoryRegistry
+
+APP_TREE = ast.parse((Path(__file__).resolve().parents[1] / "app.py").read_text())
+
+
+def source_method(class_name, method_name, **namespace):
+    """Execute an actual UI method in isolation when a Qt runtime is unavailable."""
+    body = APP_TREE.body if class_name is None else next(node for node in APP_TREE.body if isinstance(node, ast.ClassDef) and node.name == class_name).body
+    method = next(node for node in body if isinstance(node, ast.FunctionDef) and node.name == method_name)
+    module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), method], type_ignores=[])
+    ns = dict(namespace)
+    exec(compile(ast.fix_missing_locations(module), "<app.py regression extraction>", "exec"), ns)
+    return ns[method_name]
+
+
+class Answer(IntFlag):
+    Yes = 1
+    No = 2
+
+
+def repository_resolver(response=Answer.No):
+    message_box = SimpleNamespace(StandardButton=Answer, question=Mock(return_value=response), warning=Mock())
+    resolve = source_method(None, "resolve_repository", Path=Path, os=os,
+                            GitRepository=GitRepository, GitError=GitError,
+                            NotGitRepositoryError=NotGitRepositoryError,
+                            QMessageBox=message_box, app_dialog_title=str)
+    return resolve, message_box
+
+
+@unittest.skipUnless(shutil.which("git"), "Git executable required")
+class RepositoryWorkflowTests(unittest.TestCase):
+    def test_registration_folder_discovery_returns_real_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = GitRepository.init(Path(temp) / "project")
+            sub = repo.root / "subdir"
+            sub.mkdir()
+            chooser = Mock()
+            chooser.getExistingDirectory.return_value = str(sub)
+            resolve, message_box = repository_resolver()
+            choose = source_method("RepositoriesDialog", "_choose_git_repository",
+                                   QFileDialog=chooser, resolve_repository=resolve, GitError=GitError,
+                                   subprocess=subprocess, QMessageBox=message_box, app_dialog_title=str)
+            self.assertEqual(choose(object(), "Register", Path(temp)), repo.root)
+            message_box.warning.assert_not_called()
+            message_box.question.assert_not_called()
+            chooser.getExistingDirectory.return_value = temp
+            self.assertIsNone(choose(object(), "Register", Path(temp)))
+            message_box.question.assert_called_once()
+            message_box.warning.assert_not_called()
+            self.assertFalse((Path(temp) / ".git").exists())
+
+    def test_offer_initialisation_declined_preserves_plain_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "keep.txt").write_text("existing content")
+            resolve, box = repository_resolver(Answer.No)
+            self.assertEqual(resolve(object(), root), (None, False))
+            args = box.question.call_args.args
+            self.assertIn("fatal: not a git repository", args[2])
+            self.assertIn("Initialise a new Git repository", args[2])
+            self.assertEqual(args[-1], Answer.No)
+            self.assertFalse((root / ".git").exists())
+            self.assertEqual((root / "keep.txt").read_text(), "existing content")
+
+    def test_offer_initialisation_accept_creates_main_without_staging(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "keep.txt").write_text("existing content")
+            resolve, box = repository_resolver(Answer.Yes)
+            repo, initialised = resolve(object(), root)
+            self.assertTrue(initialised)
+            self.assertEqual(repo.root, root.resolve())
+            self.assertEqual(repo.branch(), "main")
+            self.assertTrue((root / ".git").is_dir())
+            self.assertEqual((root / "keep.txt").read_text(), "existing content")
+            self.assertEqual([(change.path, change.untracked) for change in repo.status()], [("keep.txt", True)])
+            self.assertEqual(repo.history(), [])
+            box.question.assert_called_once()
+
+    def test_other_git_failures_or_quiet_open_never_offer_initialise(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            resolve, box = repository_resolver(Answer.Yes)
+            with self.assertRaises(GitError):
+                resolve(object(), root, allow_initialise=False)
+            with self.assertRaises(GitError):
+                resolve(object(), root / "missing")
+            broken = root / "broken"
+            broken.mkdir()
+            (broken / ".git").write_text("not valid git metadata")
+            with self.assertRaises(GitError):
+                resolve(object(), broken)
+            self.assertEqual((broken / ".git").read_text(), "not valid git metadata")
+            self.assertFalse((root / ".git").exists())
+            box.question.assert_not_called()
+
+    def test_register_accepts_confirmed_initialisation_and_uses_new_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            resolve, box = repository_resolver(Answer.Yes)
+            chooser = Mock()
+            chooser.getExistingDirectory.return_value = str(root)
+            choose = source_method("RepositoriesDialog", "_choose_git_repository", QFileDialog=chooser,
+                                   resolve_repository=resolve, GitError=GitError, subprocess=subprocess,
+                                   QMessageBox=box, app_dialog_title=str)
+            self.assertEqual(choose(object(), "Register", root), root.resolve())
+            self.assertEqual(GitRepository(root).branch(), "main")
+            box.question.assert_called_once()
+
+    def test_open_accept_initialises_then_activates_and_offers_remote(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            resolve, box = repository_resolver(Answer.Yes)
+            open_repo = source_method("GittenWindow", "open_repository", resolve_repository=resolve,
+                                      GitError=GitError, subprocess=subprocess)
+            state = SimpleNamespace(_git_busy=Mock(return_value=False), _activate_repository=Mock(),
+                                    show_git_error=Mock(), _offer_initialised_repository_remote=Mock())
+            open_repo(state, root)
+            repo = state._activate_repository.call_args.args[0]
+            self.assertEqual(repo.root, root.resolve())
+            state._offer_initialised_repository_remote.assert_called_once_with(repo)
+            state.show_git_error.assert_not_called()
+            box.question.assert_called_once()
+
+    def test_open_decline_or_quiet_never_activates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            resolve, box = repository_resolver(Answer.No)
+            open_repo = source_method("GittenWindow", "open_repository", resolve_repository=resolve,
+                                      GitError=GitError, subprocess=subprocess)
+            state = SimpleNamespace(_git_busy=Mock(return_value=False), _activate_repository=Mock(),
+                                    show_git_error=Mock(), _offer_initialised_repository_remote=Mock())
+            open_repo(state, root)
+            open_repo(state, root, quiet=True)
+            state._activate_repository.assert_not_called()
+            state.show_git_error.assert_not_called()
+            state._offer_initialised_repository_remote.assert_not_called()
+            box.question.assert_called_once()
+            self.assertFalse((root / ".git").exists())
+
+    def test_failed_repository_radio_selection_restored_to_active(self):
+        current = Mock()
+        current.data.return_value = "active"
+        failed = Mock()
+        failed.data.return_value = "failed"
+        state = SimpleNamespace(_open_registered_repository=Mock(),
+                                repository_registry=SimpleNamespace(active_repository_id="active"),
+                                repository_action_group=Mock())
+        state.repository_action_group.actions.return_value = [current, failed]
+        select = source_method("GittenWindow", "_select_registered_repository")
+        select(state, "failed")
+        state._open_registered_repository.assert_called_once_with("failed")
+        current.setChecked.assert_called_once_with(True)
+        failed.setChecked.assert_called_once_with(False)
+
+    def test_open_activates_register_and_deduplicates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            first = GitRepository.init(Path(temp) / "alpha")
+            second = GitRepository.init(Path(temp) / "beta")
+            state = SimpleNamespace(repository=None, repository_registry=RepositoryRegistry(),
+                                    _remember_repository=Mock(), _update_repository_state=Mock(),
+                                    refresh_repository=Mock(), _reset_repository_session=Mock())
+            activate = source_method("GittenWindow", "_activate_repository", GitRepository=GitRepository)
+            activate(state, first)
+            original_id = state.repository_registry.active_repository_id
+            state.repository_registry.rename(original_id, "My Alpha")
+            activate(state, second)
+            activate(state, GitRepository(first.root))
+            activate(state, GitRepository(first.root))
+            self.assertEqual(state._reset_repository_session.call_count, 3)
+            self.assertEqual(len(state.repository_registry.repositories), 2)
+            self.assertEqual(state.repository_registry.active_repository_id, original_id)
+            self.assertEqual(state.repository_registry.get(original_id).name, "My Alpha")
+            restored = RepositoryRegistry()
+            restored.load(state.repository_registry.serialise(), original_id)
+            self.assertEqual(restored.repositories, state.repository_registry.repositories)
+
+    def test_new_repository_main_and_existing_branch_preserved(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "init.defaultBranch", "GIT_CONFIG_VALUE_0": "master"}):
+            repo = GitRepository.init(Path(temp) / "new")
+            self.assertEqual(repo.branch(), "main")
+            subprocess.run([repo.git_executable, "-C", str(repo.root), "symbolic-ref", "HEAD", "refs/heads/custom"], check=True)
+            self.assertEqual(GitRepository.init(repo.root).branch(), "custom")
+
+    def test_switch_reset_clears_all_repository_bound_state(self):
+        widgets = {name: Mock() for name in ("changes_tree", "history_list", "history_files", "branch_combo", "commit_message", "diff_title", "diff_view")}
+        state = SimpleNamespace(repository=object(), repository_registry=RepositoryRegistry(),
+                                _repository_refresh_token=1, _working_refresh_token=1, _diff_token=1, _history_token=1,
+                                branch_dialog=Mock(), remotes_dialog=Mock(), monitor_debounce=Mock(),
+                                _configure_repository_monitor=Mock(), _update_hunk_controls=Mock(),
+                                _update_history_buttons=Mock(), _update_change_buttons=Mock(),
+                                _diff_context="history", _selected_history_oid="old", _selected_history_path="old.txt",
+                                _current_changes=["old"], _diff_hunks=["old"], **widgets)
+        reset = source_method("GittenWindow", "_reset_repository_session")
+        reset(state)
+        self.assertIsNone(state.repository)
+        self.assertEqual(state._diff_context, "changes")
+        self.assertEqual(state._current_changes, [])
+        self.assertEqual(state._diff_hunks, [])
+        self.assertIsNone(state._selected_history_oid)
+        self.assertIsNone(state._selected_history_path)
+        self.assertEqual((state._repository_refresh_token, state._working_refresh_token, state._diff_token, state._history_token), (2, 2, 2, 2))
+        for name in ("changes_tree", "history_list", "history_files", "branch_combo", "commit_message"):
+            widgets[name].clear.assert_called_once()
+        widgets["diff_title"].setText.assert_called_once_with("Diff")
+        widgets["diff_view"].setPlainText.assert_called_once_with("Select one or more changed files.")
+
+    def test_stale_worker_result_and_error_ignored_after_switch(self):
+        worker = Mock()
+        state = SimpleNamespace(repository=object(), _workers=[], thread_pool=Mock(), show_git_error=Mock())
+        run = source_method("GittenWindow", "_run_background", GitWorker=lambda fn: worker)
+        callback, error = Mock(), Mock()
+        run(state, lambda: None, callback, on_error=error)
+        result_slot = worker.signals.result.connect.call_args.args[0]
+        error_slot = worker.signals.error.connect.call_args.args[0]
+        state.repository = object()
+        result_slot("old diff")
+        error_slot(GitError("old error"))
+        callback.assert_not_called()
+        error.assert_not_called()
+        self.assertEqual(state._workers, [])
+
+    def test_repository_navigation_follows_registration_order_without_wrap(self):
+        with tempfile.TemporaryDirectory() as temp:
+            registry = RepositoryRegistry()
+            first, second, third = (registry.add_folder(Path(temp) / name) for name in ("Zeta", "Alpha", "Beta"))
+            navigate = source_method("GittenWindow", "_navigate_repository")
+            state = SimpleNamespace(repository_registry=registry, _git_busy=Mock(return_value=False),
+                                    _open_registered_repository=Mock(side_effect=registry.set_active))
+            navigate(state, 1)
+            self.assertEqual(registry.active_repository_id, first.repository_id)
+            navigate(state, -1)
+            self.assertEqual(state._open_registered_repository.call_count, 1)
+            navigate(state, 1)
+            self.assertEqual(registry.active_repository_id, second.repository_id)
+            navigate(state, 1)
+            self.assertEqual(registry.active_repository_id, third.repository_id)
+            navigate(state, 1)
+            self.assertEqual(state._open_registered_repository.call_count, 3)
+            navigate(state, -1)
+            self.assertEqual(registry.active_repository_id, second.repository_id)
+            state._git_busy.return_value = True
+            navigate(state, -1)
+            self.assertEqual(registry.active_repository_id, second.repository_id)
+            registry.set_active("")
+            state._git_busy.return_value = False
+            navigate(state, -1)
+            self.assertEqual(registry.active_repository_id, third.repository_id)
+
+    def test_shortcut_filter_requires_a_key_event_and_always_returns_bool(self):
+        class GenericEvent:
+            def type(self):
+                return "override"
+
+        class KeyEvent(GenericEvent):
+            def __init__(self, key, modifiers="ctrl", kind="override"):
+                self._key, self._modifiers, self._kind = key, modifiers, kind
+                self.ignored = False
+
+            def type(self):
+                return self._kind
+
+            def modifiers(self):
+                return self._modifiers
+
+            def key(self):
+                return self._key
+
+            def ignore(self):
+                self.ignored = True
+
+        qt = SimpleNamespace(
+            KeyboardModifier=SimpleNamespace(ControlModifier="ctrl"),
+            Key=SimpleNamespace(Key_Up="up", Key_Down="down"),
+        )
+        filter_event = source_method(
+            "RepositoryShortcutFilter", "eventFilter",
+            QEvent=SimpleNamespace(Type=SimpleNamespace(ShortcutOverride="override")),
+            QKeyEvent=KeyEvent, Qt=qt,
+        )
+        prev = Mock()
+        next_action = Mock()
+        prev.isEnabled.return_value = True
+        next_action.isEnabled.return_value = True
+        state = SimpleNamespace(_previous=prev, _next=next_action)
+
+        self.assertIs(filter_event(state, object(), GenericEvent()), False)
+        for event in (KeyEvent("up", kind="press"), KeyEvent("down", modifiers="shift"),
+                      KeyEvent("a"), KeyEvent("up", modifiers="ctrl+shift")):
+            self.assertIs(filter_event(state, object(), event), False)
+            self.assertFalse(event.ignored)
+        prev.isEnabled.assert_not_called()
+        next_action.isEnabled.assert_not_called()
+
+        for key in ("up", "down"):
+            event = KeyEvent(key)
+            self.assertIs(filter_event(state, object(), event), True)
+            self.assertTrue(event.ignored)
+        prev.trigger.assert_not_called()
+        next_action.trigger.assert_not_called()
+
+        prev.isEnabled.return_value = False
+        event = KeyEvent("up")
+        self.assertIs(filter_event(state, object(), event), False)
+        self.assertFalse(event.ignored)
+        next_action.isEnabled.side_effect = RuntimeError("wrapped object deleted")
+        self.assertIs(filter_event(state, object(), KeyEvent("down")), False)
+
+    def test_repository_shortcut_filter_is_not_application_wide(self):
+        window = next(node for node in APP_TREE.body
+                      if isinstance(node, ast.ClassDef) and node.name == "GittenWindow")
+        self.assertFalse(any(isinstance(node, ast.FunctionDef) and node.name == "eventFilter"
+                             for node in window.body))
+        for node in ast.walk(APP_TREE):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "installEventFilter"):
+                self.assertNotIn("QApplication", ast.unparse(node.func.value))
+                self.assertIn("_repository_shortcut_filter", ast.unparse(node.args[0]))
+
+    def test_upstream_menu_retains_independent_action_guards(self):
+        update = source_method("BranchDialog", "_update_buttons")
+        widgets = {name: Mock() for name in ("switch_button", "rename_button", "delete_button", "upstream_button",
+                                               "set_upstream_action", "unset_upstream_action")}
+        state = SimpleNamespace(selected=Mock(), **widgets)
+        cases = [
+            (None, False, False),
+            (("local", SimpleNamespace(current=True, upstream=None)), True, False),
+            (("local", SimpleNamespace(current=False, upstream="origin/main")), True, True),
+            (("remote", SimpleNamespace()), True, False),
+        ]
+        for selected, can_set, can_remove in cases:
+            state.selected.return_value = selected
+            update(state)
+            state.upstream_button.setEnabled.assert_called_with(can_set or can_remove)
+            state.set_upstream_action.setEnabled.assert_called_with(can_set)
+            state.unset_upstream_action.setEnabled.assert_called_with(can_remove)
+
+    def test_runtime_git_version_uses_shared_probe_and_refreshes_existing_dialog(self):
+        state = SimpleNamespace(_git_version_text=Mock(return_value="git version 2.50.0"))
+        git_rows = source_method("GittenWindow", "_runtime_git_rows", shutil=shutil)
+        rows = dict(git_rows(state))
+        self.assertEqual(rows["Git Version"], state._git_version_text.return_value)
+        state._runtime_git_rows = lambda: git_rows(state)
+        diagram = SimpleNamespace(git_labels={"Git Version": Mock(), "Git executable": Mock()},
+                                  show=Mock(), raise_=Mock(), activateWindow=Mock())
+        state.runtime_dialog = diagram
+        state._git_version_text.return_value = "git version 2.51.0"
+        show = source_method("GittenWindow", "show_runtime")
+        show(state)
+        diagram.git_labels["Git Version"].setText.assert_called_once_with("git version 2.51.0")
+
+    def test_documentation_open_and_failure_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            readme = Path(tmp) / "README.md"
+            readme.write_text("# gitten", encoding="utf-8")
+            state = SimpleNamespace(runtime_paths=SimpleNamespace(documentation_path=readme))
+            services = Mock()
+            services.openUrl.return_value = True
+            url = Mock()
+            box = Mock()
+            open_docs = source_method("GittenWindow", "open_documentation",
+                                      QDesktopServices=services, QUrl=url,
+                                      QMessageBox=box, app_dialog_title=str)
+            open_docs(state)
+            url.fromLocalFile.assert_called_once_with(str(readme))
+            services.openUrl.assert_called_once_with(url.fromLocalFile.return_value)
+            box.warning.assert_not_called()
+
+            services.openUrl.reset_mock()
+            services.openUrl.return_value = False
+            open_docs(state)
+            services.openUrl.assert_called_once()
+            box.warning.assert_called_once()
+            self.assertIn("could not be opened", box.warning.call_args.args[2])
+
+            readme.unlink()
+            services.openUrl.reset_mock()
+            box.warning.reset_mock()
+            open_docs(state)
+            services.openUrl.assert_not_called()
+            box.warning.assert_called_once()
+            self.assertIn("could not be found", box.warning.call_args.args[2])
+
+    def test_nuxpad_shortcut_token_matching(self):
+        import re
+        names = {"_SHORTCUT_TOKEN_RE", "_SHORTCUT_TOKEN_ALIASES", "shortcut_tokens", "shortcut_query_matches"}
+        nodes = [node for node in APP_TREE.body if (isinstance(node, ast.FunctionDef) and node.name in names)
+                 or (isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets))]
+        ns = {"re": re}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), "<shortcut filter>", "exec"), ns)
+        tokens, matches = ns["shortcut_tokens"], ns["shortcut_query_matches"]
+        self.assertTrue(matches("up control", tokens("Ctrl+Up")))
+        self.assertTrue(matches("ctl down", tokens("Ctrl+Down")))
+        self.assertTrue(matches("r shift ctrl", tokens("Ctrl+Shift+R")))
+        self.assertFalse(matches("down alt", tokens("Ctrl+Down")))
+
+    def test_requested_file_menu_order(self):
+        cls = next(node for node in APP_TREE.body if isinstance(node, ast.ClassDef) and node.name == "GittenWindow")
+        method = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == "_build_menus")
+        calls = []
+        for node in method.body:
+            call = node.value if isinstance(node, (ast.Assign, ast.Expr)) else None
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                continue
+            if not isinstance(call.func.value, ast.Name) or call.func.value.id != "file_menu":
+                continue
+            calls.append(ast.unparse(call.args[0]) if call.args else "separator")
+        self.assertEqual(calls, ["self.init_action", "separator", "self.open_action", "self.clone_action",
+                                 "self.close_repository_action", "separator", "'Recent Repositories'", "'Repositories'",
+                                 "separator", "self.open_folder_action", "self.refresh_action", "separator", "self.exit_action"])
+
+
+if __name__ == "__main__":
+    unittest.main()

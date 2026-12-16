@@ -1,11 +1,80 @@
-# gitten 0.1.1 — QA
+# gitten 0.2.0 — Help menu parity QA
 
-0.1.1 is a documentation/public-presentation release derived from exact issued gitten 0.1.0. All cumulative 0.1.0 behavioral, identity, Suite structure, GPL, dependency, manifest, clone/remote/branch/upstream, hunk, monitoring, Theme, author-identity, conflict, recovery, multi-select and graphical GitHub-authentication requirements remain mandatory.
+- Assert exact Help order, names and separators; Documentation F1 and Git Terminology Shift+F1 must be unique QAction shortcuts.
+- Verify documentation resolves the canonical local README in portable source, frozen data, executable-adjacent and AppImage documentation layouts; missing or failed open is reported without a website fallback.
+- Verify GitHub Repository and Raise an Issue target the canonical repository and its new-issue page.
+- Verify the unchanged live shortcuts table picks up F1 and Shift+F1 and retains all prior assignments.
+- Verify exact README inclusion in the frozen spec and existing AppImage staging, correct build version, cumulative tests and manifest.
 
-Release-specific gates:
+---
 
-- `python3 -S main.py --version` reports exactly `gitten 0.1.1`.
-- Root `README.md` contains exactly one `Current release: 0.1.1` declaration.
-- Public README uses the canonical `https://github.com/pythoine/gitten` repository and official application-owned logo.
-- No Git backend or GUI behavior is intentionally changed from 0.1.0.
-- Complete source manifest, release checker, unit/static suite, shell syntax, metadata parsing, executable-mode preservation and fresh-ZIP extraction remain release gates.
+# gitten 0.1.9 — action corrective QA
+
+- Confirm Help contains Runtime but no standalone Git Version action; the existing Runtime Git Version probe and refresh remain unchanged.
+- Verify the remapped native QActions and their original callbacks; ensure neither shortcut has another assignment.
+- Verify the unchanged dynamic Keyboard Shortcuts dialog discovers both new assignments.
+- Compare all runtime/UI code against exact 0.1.8 and run cumulative release gates.
+
+---
+
+# gitten 0.1.8 — keyboard crash QA
+
+- Verify no application-wide event filter or GittenWindow.eventFilter override remains.
+- Verify generic ShortcutOverride events and real QKeyEvents return explicit booleans without exceptions; check disabled actions and deleted-wrapper fallback.
+- Verify Ctrl+Up/Down in Diff, Changes, History, commit field and start lists; unrelated shortcuts and modeless dialog input retain native behaviour.
+- Verify registration-order, stopping boundaries, busy guard, no-active handling and existing action catalogue remain unchanged.
+- Run cumulative gates, including native PyQt6 tests on an available Qt6 environment. Fedora 44 / KDE Wayland reproduction is a separate runtime qualification gate.
+
+---
+
+# gitten 0.1.7 — QA
+
+- Inspect explicit Runtime Git Version and refresh on re-request.
+- Inspect adjacent repository keyboard navigation, registration-order boundaries, no-active selection, busy guard, active radio state.
+- Inspect the Nuxpad 2.4.0 modeless shortcut table, live action catalog, fuzzy shortcut matching, category filter and dialog lifetime.
+- Inspect the single Branches button row and independent upstream option enablement. Preserve all branch operation logic.
+- All cumulative gates remain mandatory; real Qt visual checks require PyQt6.
+
+---
+
+# gitten 0.1.6 — QA
+
+- Genuine uninitialised folder: display Git diagnostic and explicit Yes/No offer; No leaves files and metadata untouched; Yes creates main, without staging or committing.
+- Existing repository, nested paths, broken Git metadata, missing paths and quiet startup retain safe handling; relinking does not initialise.
+- Register after confirming initialisation without opening the repository; Open after confirming initialisation activates and remembers it.
+- Exclusive radio menu selection, failed switch restores active state, close clears selection.
+- File menu Exit and separator, Ctrl+R Manage Repositories, logo-only workspace branding.
+- All cumulative release gates remain mandatory.
+
+---
+
+# gitten 0.1.5 — QA
+
+- Verify both direct registration and automatic registration on Open, Clone and Initialise, including deduplication, persistence and independent Recents.
+- Verify repository switching clears all old repository-specific state before async refresh, including History diff; stale results and errors must be ignored.
+- Verify File action order, right-aligned remote toolbar group, and title in native window manager.
+- Verify new repositories initialise to main without changing existing repository branches.
+- Run all cumulative backend, packaging, manifest and UI tests; report native tests not executed separately.
+
+---
+
+# gitten 0.1.4 — QA
+
+0.1.4 is a UI/workflow release derived directly from exact accepted 0.1.2. Rejected 0.1.3 release-publishing code must be absent.
+
+## Release gates
+
+- `python3 -S main.py --version` reports exactly `gitten 0.1.4` without importing Qt or writing preferences.
+- All cumulative backend, GitHub authentication, Suite-package, manifest, identity, archive-cleanliness and executable-mode tests remain mandatory.
+- Main workspace has permanent **Changes**, **Diff**, **History** panes and no Changes/History `QTabWidget`.
+- Recent Repositories and registered Repositories are separate persisted concepts.
+- Registered Repository removal never deletes/moves/cleans/resets repository data.
+- Inactive registered Repository folders are not scanned or watched.
+- Repository toolbar contains no separator and includes explicit spacing.
+- Titlebar includes `0.1.4`.
+- About and Keyboard Shortcuts match the Nuxpad presentation conventions adapted to truthful gitten content.
+- 0.1.2 Branches and Remote Authentication layouts remain retained.
+
+## Native qualification boundary
+
+Static/source QA does not substitute for visual Qt runtime qualification. If PyQt6/native AppImage/Windows/Flatpak environments are unavailable, those visual/runtime checks must be reported as unexecuted.

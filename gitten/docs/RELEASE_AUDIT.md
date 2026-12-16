@@ -1,7 +1,71 @@
-# gitten 0.1.1 — Public README alignment audit
+# gitten 0.2.0 — Help menu parity audit
 
-Parent: exact issued gitten 0.1.0 source.
+Direct parent SHA-256: `0e01b84faf98a0232f278224dc254fe188a405cde54d0d889ed2a14167484709`.
 
-0.1.1 changes the public presentation of gitten rather than its Git behavior. The root README is rewritten to match the mature Pythoine public README structure and current gitten functionality. Required version identity, AppImage/AppStream metadata, release QA/docs/tests and source manifest are advanced to 0.1.1.
+Only the Help action/menu builders and added documentation opener differ in application methods. RuntimePaths receives a documentation-only path resolver. All prior workflow, Git backend, dialog implementations, themes and artwork are byte-identical; the frozen build specification adds the root README data file, and the AppImage builder version is updated from its pre-existing stale 0.0.7 value to 0.2.0 solely for release identity consistency.
 
-The Git backend, GitHub authentication helper, GUI workflows, official logo, application themes, runtime-path engine and packaging logic are otherwise retained from 0.1.0.
+---
+
+# gitten 0.1.9 — strictly scoped action corrective
+
+Direct parent SHA-256: `22195c9b777772bda4eac92fbb7eb6493f63cf46e23465dbdcf03963b110c7b6`.
+
+Only the two QAction shortcut assignments and removal of the redundant Git Version action/menu entry and its now-unused display slot change. The Git Version probe, Runtime dialog, dynamic shortcut catalogue and Keyboard Shortcuts implementation are byte-identical. README reflects only the requested action changes and version. All other application logic, preferences, resources and backend remain unchanged.
+
+---
+
+# gitten 0.1.8 — targeted keyboard crash corrective
+
+Direct parent SHA-256: `4546045c1d7e0ff2d6980dede9f7065214bbd210a84036e3aaf3c682d9994368`.
+
+The supplied Fedora 44 ABRT stack identifies PyQt6 exception reporting within a QMainWindow application-event-filter callback during key/shortcut dispatch. It does not include the Python exception text. The 0.1.7 global filter accessed key-specific methods based only on the event type, without checking its Python wrapper. Remove that global callback entirely, replace it with a local QObject filter that checks QKeyEvent before reading key properties, and preserve native QAction dispatch. The exact Fedora failure is not reproduced here; the new guard also handles generic events and deleted-object RuntimeError without propagating an exception through the callback.
+
+All repository/Git, auth, configuration, runtime paths, existing dialog behaviour, themes and artwork remain source-identical apart from the localized UI correction and release/test bookkeeping.
+
+---
+
+# gitten 0.1.7 — strictly scoped source audit
+
+Direct parent SHA-256: `745e1e31d7401c6cf19789df9ba2018171b1d6e5b35e746e19966ea270acf082`.
+Nuxpad 2.4.0 reference SHA-256: `54f637ffaaacb439bcec1d7565bc06175bd6668969e769572088a7e1343fbc5f`.
+
+The Git backend, GitHub authentication, registry model, runtime paths, existing theme stylesheets, and artwork remain byte-identical. Only requested application UI, two transplanted dialog-only QSS resources, version metadata, documentation and regression tests are changed.
+
+---
+
+# gitten 0.1.6 — targeted corrective source audit
+
+Direct parent SHA-256: `702ac0253e95d2eeddff2c28af9ae7201ba68fe390f54801926fc39eeb3319d3`.
+
+The Git backend change distinguishes confirmed not-a-repository errors from other discovery failures. A shared, confirmation-gated resolver is used by Open and Register. Existing Git metadata, other Git errors, quiet startup and registration relinking do not trigger the offer. Other Git commands, network/authentication logic, registry model, artwork, and styling remain unchanged.
+
+---
+
+# gitten 0.1.5 — corrective source audit
+
+Parent SHA-256: `25b4400d2768764022dd3b7f5d9d35588d4eacf394813099bc03d63fb78d71a0`.
+
+Registry dialog discovery mistakenly returned the Path.root filesystem-anchor string instead of the discovered repository Path. The subsequent folder.name access can raise AttributeError. The supplied ABRT stack contains PyQt's exception printer, a clicked button, and a nested action/dialog activation; the source defect is a strong match. The log does not identify the exact Python exception, so Fedora reproduction remains necessary.
+
+---
+
+# gitten 0.1.4 — source and UI audit
+
+## Parent
+
+Canonical parent: **gitten 0.1.2**.
+
+**gitten 0.1.3 is a rejected source and is not incorporated.** Its version identifier remains consumed for traceability.
+
+## Scope
+
+0.1.4 changes application presentation, shortcuts, preference metadata for the registered Repository inventory, documentation and QA. It adds `gitten/repository_registry.py` as a lightweight path/label registry only; it does not operate on Git data.
+
+The accepted 0.1.2 Branches and Remote Authentication dialog presentations are retained. Existing Git backend and GitHub authentication semantics remain frozen.
+
+## Destructive-boundary audit
+
+- Close Repository remains session-only.
+- Removing a Repository registration removes only the configuration record.
+- Relink changes only the registered folder pointer.
+- No registration operation invokes Git mutation, filesystem delete/move, `git reset`, or `git clean`.

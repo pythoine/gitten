@@ -7,6 +7,7 @@ program_root = Path(SPECPATH).resolve().parents[1]
 source_root = program_root.parent
 hiddenimports = collect_submodules("gitten")
 datas = [
+    (str(source_root / "README.md"), "."),
     (str(source_root / "LICENSE"), "gitten"),
     (str(program_root / "docs"), "gitten/docs"),
     (str(program_root / "assets"), "gitten/assets"),
