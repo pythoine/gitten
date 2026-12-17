@@ -60,6 +60,10 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertIsNone(self.window.repository)
         self.assertEqual(dialog.repository_list.count(), 1)
         self.assertIn("My Alpha", self.runtime.config_path.read_text())
+        dialog.search_edit.setText("missing")
+        self.assertEqual(dialog.repository_list.count(), 0)
+        dialog.search_edit.setText("alpha")
+        self.assertEqual(dialog.repository_list.count(), 1)
         dialog.reject()
         menu = self.window.repositories_menu
         registered = next(action for action in menu.actions() if action.text() == "My Alpha")
@@ -287,6 +291,11 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertEqual(self.window.terminology_action.shortcut(), QKeySequence("Shift+F1"))
         self.assertEqual(self.window.clone_action.shortcut(), QKeySequence("Ctrl+Shift+D"))
         self.assertEqual(self.window.open_folder_action.shortcut(), QKeySequence("Ctrl+Shift+O"))
+        self.assertEqual(self.window.fetch_action.shortcut(), QKeySequence("Ctrl+F"))
+        self.assertEqual(self.window.push_action.shortcut(), QKeySequence("Ctrl+P"))
+        self.assertEqual(self.window.pull_action.shortcut(), QKeySequence("Ctrl+Shift+P"))
+        self.assertEqual(self.window.stage_action.shortcut(), QKeySequence("Ctrl+S"))
+        self.assertEqual(self.window.stage_all_action.shortcut(), QKeySequence("Ctrl+Shift+S"))
         self.window.show_shortcuts()
         dialog = self.window.shortcuts_dialog
         rows = {dialog.table.item(i, 0).text(): dialog.table.item(i, 1).text()
@@ -295,6 +304,11 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
             QKeySequence.SequenceFormat.NativeText))
         self.assertEqual(rows["Open Repository Folder"], QKeySequence("Ctrl+Shift+O").toString(
             QKeySequence.SequenceFormat.NativeText))
+        for command, shortcut in (("Fetch", "Ctrl+F"), ("Push", "Ctrl+P"),
+                                  ("Pull", "Ctrl+Shift+P"), ("Stage", "Ctrl+S"),
+                                  ("Stage All", "Ctrl+Shift+S")):
+            self.assertEqual(rows[command], QKeySequence(shortcut).toString(
+                QKeySequence.SequenceFormat.NativeText))
         self.assertEqual(rows["Documentation"], QKeySequence("F1").toString(
             QKeySequence.SequenceFormat.NativeText))
         self.assertEqual(rows["Git Terminology"], QKeySequence("Shift+F1").toString(
@@ -367,9 +381,18 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         dialog.close()
 
     def test_runtime_git_version_is_explicit(self):
+        from PyQt6.QtWidgets import QFormLayout
         self.window.show_runtime()
         dialog = self.window.runtime_dialog
         self.assertEqual(dialog.git_labels["Git Version"].text(), self.window._git_version_text())
+        form = dialog.layout().itemAt(1).layout()
+        labels = [form.itemAt(row, QFormLayout.ItemRole.LabelRole).widget()
+                  for row in range(form.rowCount())]
+        values = [form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget()
+                  for row in range(form.rowCount())]
+        self.assertIn("Configuration:", [label.text() for label in labels])
+        self.assertTrue(all(label.font().bold() for label in labels))
+        self.assertTrue(all(not value.font().bold() for value in values))
         with patch.object(self.window, "_git_version_text", return_value="git version test"):
             self.window.show_runtime()
             self.assertEqual(dialog.git_labels["Git Version"].text(), "git version test")

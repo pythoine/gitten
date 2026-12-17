@@ -1,3 +1,15 @@
+# gitten 0.2.4 — scoped repository presentation audit
+
+Direct parent SHA-256: `bc1423e3ddc15a4f5c20990eca67c2fe953b531b98040678deacf61f23aa7681`.
+
+The start-page change removes only its leading and trailing stretch items; the existing repository inventory layout retains stretch factor 1 and therefore receives the remaining height. Manage Repositories filtering is read-only and matches the existing label and folder-path projections.
+
+Only the five authorised QAction shortcut values change. About and Runtime alter only the requested labels, link placement and font weight. The runtime dependency file is relocated byte-identically into `gitten/`, with source, build, tests and manifest references changed accordingly.
+
+Git backend, authentication, registry persistence, shutdown lifecycle, existing commands, menu structure, themes and artwork remain unchanged.
+
+---
+
 # gitten 0.2.3 — orderly shutdown audit
 
 Direct parent SHA-256: `dd1c11344b9f1e30501d0bf9cb8addc314dd8b20bc872571df931fa6b499b20e`.

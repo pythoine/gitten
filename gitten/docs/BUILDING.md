@@ -1,6 +1,6 @@
 # Building gitten
 
-The canonical application source root contains `main.py`; that launcher is the analysis entry for generic freezing and Portable Python. Application runtime requirements are declared once in root `requirements.txt`.
+The canonical application source root contains `main.py`; that launcher is the analysis entry for generic freezing and Portable Python. Application runtime requirements are declared once in `gitten/requirements.txt`.
 
 The existing Fedora-oriented AppImage helper remains available as legacy/reference tooling and is intentionally non-privileged. It never calls `sudo`, `dnf`, `su` or `pkexec`:
 

@@ -15,7 +15,7 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_plain_numeric_version_identity(self) -> None:
         init_text = INIT.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "0.2.3"', init_text)
+        self.assertIn('APP_VERSION = "0.2.4"', init_text)
         self.assertNotIn("RELEASE_LABEL", init_text)
         self.assertNotIn("RELEASE_LABEL", self.text)
 
@@ -41,8 +41,11 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_runtime_dialog_contract(self) -> None:
         self.assertIn('QAction("Runtime…", self)', self.text)
-        for label in ('("Python", platform.python_version())', '("PyQt6", PYQT_VERSION_STR)', '("Qt", QT_VERSION_STR)', '("Git executable", git_path)', '("Preferences", str(self.runtime_paths.config_path))'):
+        for label in ('("Python", platform.python_version())', '("PyQt6", PYQT_VERSION_STR)', '("Qt", QT_VERSION_STR)', '("Git executable", git_path)', '("Configuration", str(self.runtime_paths.config_path))'):
             self.assertIn(label, self.text)
+        self.assertIn('name_label = QLabel(f"{label_text}:", dialog)', self.text)
+        self.assertIn('name_font.setBold(True)', self.text)
+        self.assertIn('form.addRow(name_label, value_label)', self.text)
 
     def test_019_action_corrective(self) -> None:
         self.assertIn('self.clone_action.setShortcut(QKeySequence("Ctrl+Shift+D"))', self.text)
@@ -231,6 +234,7 @@ class HelpUiStaticTests(unittest.TestCase):
             'QPushButton("Open Repository…", self.start_page)',
             'self.start_recent = QListWidget(recent_panel)',
             'self.start_repositories = QListWidget(repositories_panel)',
+            'start_outer.addLayout(inventories, 1)',
             'self.repo_path_label = QLabel("", repo_identity)',
             'self.brand_logo = QLabel(brand_widget)',
             'self.commit_message.textChanged.connect(self._update_commit_state)',
@@ -251,6 +255,9 @@ class HelpUiStaticTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.text)
         self.assertNotIn('self.left_tabs = QTabWidget', self.text)
+        start_page = self.text.split('self.start_page = QWidget(self.central_stack)', 1)[1].split(
+            'self.central_stack.addWidget(self.start_page)', 1)[0]
+        self.assertNotIn('start_outer.addStretch', start_page)
         toolbar = self.text.split('    def _build_toolbar(self) -> None:', 1)[1].split('    def _rebuild_recent_menu(self) -> None:', 1)[0]
         self.assertNotIn('addSeparator()', toolbar)
         self.assertIn('spring.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)', toolbar)
@@ -280,6 +287,8 @@ class HelpUiStaticTests(unittest.TestCase):
             'QPushButton("Rename Label…", self)',
             'QPushButton("Relink Folder…", self)',
             'QPushButton("Remove from gitten", self)',
+            'self.search_edit.setPlaceholderText("Search repositories…")',
+            'query not in f"{repository.name}\\n{repository.folder}".casefold()',
             '"The repository folder, Git history, and files will not be deleted."',
             '"repositories": self.repository_registry.serialise()',
         ):
@@ -314,9 +323,22 @@ class HelpUiStaticTests(unittest.TestCase):
             '112,',
             'Friendly. Fast. Focused.',
             'Built with Python and PyQt6.',
-            '<b>Configuration:</b>',
+            'Bruno Machado (<a href="https://github.com/brunonlinespace/">brunonlinespace</a>)',
         ):
             self.assertIn(marker, about)
+        self.assertNotIn('Configuration:', about)
+        self.assertNotIn('[<a href=', about)
+
+    def test_024_shortcut_remaps(self) -> None:
+        for marker in (
+            'self.fetch_action.setShortcut(QKeySequence("Ctrl+F"))',
+            'self.push_action.setShortcut(QKeySequence("Ctrl+P"))',
+            'self.pull_action.setShortcut(QKeySequence("Ctrl+Shift+P"))',
+            'self.stage_action.setShortcut(QKeySequence("Ctrl+S"))',
+            'self.stage_all_action.setShortcut(QKeySequence("Ctrl+Shift+S"))',
+        ):
+            self.assertIn(marker, self.text)
+        self.assertNotIn('self.fetch_action.setShortcut(QKeySequence("Ctrl+Shift+F"))', self.text)
 
     def test_close_repository_is_non_destructive_session_action(self) -> None:
         for marker in (

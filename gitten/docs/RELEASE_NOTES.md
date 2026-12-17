@@ -1,3 +1,16 @@
+# gitten 0.2.4 — Repository access and presentation adjustments
+
+- Top-align the start-page logo, text and actions; let the Recent Repositories and Repositories panels consume the remaining vertical height.
+- Add label/path search to Manage Repositories.
+- Remap Fetch to Ctrl+F, Push to Ctrl+P, Pull to Ctrl+Shift+P, Stage to Ctrl+S and Stage All to Ctrl+Shift+S.
+- Consolidate the publisher link into the About copyright line and remove About's duplicate Configuration row.
+- Bold Runtime field names, retain normal-weight values and rename Preferences to Configuration.
+- Move the sole runtime dependency declaration from root `requirements.txt` to `gitten/requirements.txt`, updating its build and documentation references.
+
+No other interface, Git workflow, shutdown, theme or asset changes.
+
+---
+
 # gitten 0.2.3 — Orderly Qt shutdown
 
 - Stop repository-monitor timers and suppress new background work before accepting application close.

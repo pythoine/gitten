@@ -4,7 +4,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROGRAM_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
 SOURCE_ROOT="$(CDPATH= cd -- "$PROGRAM_ROOT/.." && pwd)"
-APP_VERSION="0.2.3"
+APP_VERSION="0.2.4"
 ARCH="${ARCH:-x86_64}"
 
 if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
@@ -134,7 +134,7 @@ python3 -m venv "$VENV"
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
 python -m pip install --upgrade pip wheel setuptools
-python -m pip install -r "$SOURCE_ROOT/requirements.txt" -r "$SCRIPT_DIR/requirements-build.txt"
+python -m pip install -r "$PROGRAM_ROOT/requirements.txt" -r "$SCRIPT_DIR/requirements-build.txt"
 python -m pip freeze --all > "$OUTPUT_DIR/gitten-${APP_VERSION}-${ARCH}.build-python-lock.txt"
 
 python -m PyInstaller --clean --noconfirm \

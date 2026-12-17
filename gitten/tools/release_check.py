@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.2.3."""
+"""Static source-release checks for gitten 0.2.4."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.2.3"
+EXPECTED_VERSION = "0.2.4"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -134,12 +134,12 @@ def main() -> int:
         fail(f"root must contain exactly main.py as its Python file: {root_py}")
     if root_json != ["suite-pythoine-component.json"]:
         fail(f"root must contain exactly suite-pythoine-component.json as its JSON file: {root_json}")
-    for path in (ROOT/"README.md", ROOT/"LICENSE", ROOT/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"github_auth.py", PROGRAM/"remote_web.py", PROGRAM/"repository_registry.py", PROGRAM/"assets/icons/gitten.png"):
+    for path in (ROOT/"README.md", ROOT/"LICENSE", PROGRAM/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"github_auth.py", PROGRAM/"remote_web.py", PROGRAM/"repository_registry.py", PROGRAM/"assets/icons/gitten.png"):
         if not path.is_file(): fail(f"missing required file: {path.relative_to(ROOT)}")
     for path in (ROOT/"main.py", PROGRAM/"tools/release_check.py", PROGRAM/"packaging/fedora/build-appimage.sh", PROGRAM/"packaging/fedora/test-appimage.sh", PROGRAM/"packaging/appimage/AppRun", PROGRAM/"portable/run-gitten.sh"):
         if path.stat().st_mode & 0o111 == 0:
             fail(f"required executable bit missing: {path.relative_to(ROOT)}")
-    if (PROGRAM/"LICENSE").exists() or (PROGRAM/"requirements.txt").exists() or (PROGRAM/"docs/README.md").exists():
+    if (PROGRAM/"LICENSE").exists() or (ROOT/"requirements.txt").exists() or (PROGRAM/"docs/README.md").exists():
         fail("duplicate legacy README/licence/dependency location remains")
 
     data = load_json_no_duplicates(ROOT/"suite-pythoine-component.json")
@@ -174,7 +174,7 @@ def main() -> int:
         fail("root LICENSE is not the approved GPLv3 text")
     if (ROOT/"pyproject.toml").exists():
         fail("requirements.txt and pyproject.toml must not coexist")
-    if not (ROOT/"requirements.txt").read_text(encoding="utf-8").strip():
+    if not (PROGRAM/"requirements.txt").read_text(encoding="utf-8").strip():
         fail("requirements.txt is empty")
 
     validate_png(ROOT/data["icon"])
@@ -306,6 +306,10 @@ def main() -> int:
             fail(f"0.2.2 UI/UX refinement contract missing: {marker}")
     if 'self.left_tabs = QTabWidget' in app_text:
         fail("0.2.2 main workspace must not use Changes/History tabs")
+    start_body = app_text.split('self.start_page = QWidget(self.central_stack)', 1)[1].split(
+        'self.central_stack.addWidget(self.start_page)', 1)[0]
+    if 'start_outer.addStretch' in start_body or 'start_outer.addLayout(inventories, 1)' not in start_body:
+        fail("0.2.4 start-page top alignment/vertical inventory expansion contract failed")
     toolbar_body = app_text.split('    def _build_toolbar(self) -> None:', 1)[1].split('    def _rebuild_recent_menu(self) -> None:', 1)[0]
     if 'addSeparator()' in toolbar_body or 'spring.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)' not in toolbar_body:
         fail("0.2.2 repository toolbar spacing contract failed")
@@ -318,6 +322,8 @@ def main() -> int:
         'QPushButton("Rename Label…", self)',
         'QPushButton("Relink Folder…", self)',
         'QPushButton("Remove from gitten", self)',
+        'self.search_edit.setPlaceholderText("Search repositories…")',
+        'query not in f"{repository.name}\\n{repository.folder}".casefold()',
         '"repositories": self.repository_registry.serialise()',
     ):
         if marker not in app_text:
@@ -367,6 +373,15 @@ def main() -> int:
                    'help_menu.addAction(self.runtime_action)'):
         if marker not in app_text:
             fail(f"0.2.2 action corrective missing: {marker}")
+    for marker in ('self.fetch_action.setShortcut(QKeySequence("Ctrl+F"))',
+                   'self.push_action.setShortcut(QKeySequence("Ctrl+P"))',
+                   'self.pull_action.setShortcut(QKeySequence("Ctrl+Shift+P"))',
+                   'self.stage_action.setShortcut(QKeySequence("Ctrl+S"))',
+                   'self.stage_all_action.setShortcut(QKeySequence("Ctrl+Shift+S"))'):
+        if marker not in app_text:
+            fail(f"0.2.4 shortcut remap missing: {marker}")
+    if 'self.fetch_action.setShortcut(QKeySequence("Ctrl+Shift+F"))' in app_text:
+        fail("0.2.4 superseded Fetch shortcut remains")
     if ('git_version_action' in app_text or 'def show_git_version(' in app_text
             or app_text.count('QKeySequence("Ctrl+Shift+O")') != 1
             or app_text.count('QKeySequence("Ctrl+Shift+D")') != 1):
@@ -410,9 +425,16 @@ def main() -> int:
             or 'view.installEventFilter(self._repository_shortcut_filter)' not in app_text):
         fail("0.2.2 repository shortcut filter must be local and type checked")
     about_body = app_text.split('    def show_about(self) -> None:', 1)[1].split('    def show_git_error', 1)[0]
-    for marker in ('dialog.setModal(False)', 'dialog.setMinimumWidth(390)', 'layout.setContentsMargins(24, 22, 24, 18)', 'Friendly. Fast. Focused.', 'Built with Python and PyQt6.', '<b>Configuration:</b>'):
+    for marker in ('dialog.setModal(False)', 'dialog.setMinimumWidth(390)', 'layout.setContentsMargins(24, 22, 24, 18)', 'Friendly. Fast. Focused.', 'Built with Python and PyQt6.', 'Bruno Machado (<a href="https://github.com/brunonlinespace/">brunonlinespace</a>)'):
         if marker not in about_body:
             fail(f"0.2.2 Nuxpad About transplant missing: {marker}")
+    if 'Configuration:' in about_body or '[<a href=' in about_body:
+        fail("0.2.4 About dialog still contains removed Configuration or dedicated publisher line")
+    for marker in ('("Configuration", str(self.runtime_paths.config_path))',
+                   'name_label = QLabel(f"{label_text}:", dialog)',
+                   'name_font.setBold(True)', 'form.addRow(name_label, value_label)'):
+        if marker not in app_text:
+            fail(f"0.2.4 Runtime presentation contract missing: {marker}")
     for marker in ('QAction("Close Repository", self)', 'def close_repository(self) -> None:', 'self.close_repository_action'):
         if marker not in app_text:
             fail(f"0.2.2 Close Repository contract missing: {marker}")
@@ -470,7 +492,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.2.3 release checks: PASS")
+    print("gitten 0.2.4 release checks: PASS")
     return 0
 
 if __name__ == "__main__":

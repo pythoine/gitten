@@ -1422,6 +1422,11 @@ class RepositoriesDialog(QDialog):
         description.setWordWrap(True)
         root.addWidget(description)
 
+        self.search_edit = QLineEdit(self)
+        self.search_edit.setPlaceholderText("Search repositories…")
+        self.search_edit.textChanged.connect(lambda _text: self._populate(self._selected_id()))
+        root.addWidget(self.search_edit)
+
         self.repository_list = QListWidget(self)
         self.repository_list.itemDoubleClicked.connect(lambda _item: self._accept_selected())
         self.repository_list.itemSelectionChanged.connect(self._update_buttons)
@@ -1462,7 +1467,10 @@ class RepositoriesDialog(QDialog):
     def _populate(self, selected_id: str | None = None) -> None:
         self.repository_list.clear()
         selected_item: QListWidgetItem | None = None
+        query = self.search_edit.text().strip().casefold()
         for repository in self.registry.repositories:
+            if query and query not in f"{repository.name}\n{repository.folder}".casefold():
+                continue
             item = QListWidgetItem(self._project_text(repository))
             item.setData(self.REPOSITORY_ID_ROLE, repository.repository_id)
             item.setToolTip(str(repository.folder))
@@ -1845,7 +1853,6 @@ class GittenWindow(QMainWindow):
         start_outer = QVBoxLayout(self.start_page)
         start_outer.setContentsMargins(48, 30, 48, 32)
         start_outer.setSpacing(10)
-        start_outer.addStretch(1)
 
         start_logo = QLabel(self.start_page)
         start_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1918,7 +1925,6 @@ class GittenWindow(QMainWindow):
         inventories.addWidget(repositories_panel, 1)
 
         start_outer.addLayout(inventories, 1)
-        start_outer.addStretch(1)
         self.central_stack.addWidget(self.start_page)
 
         central = QWidget(self.central_stack)
@@ -2149,11 +2155,13 @@ class GittenWindow(QMainWindow):
         self.exit_action.triggered.connect(self.close)
 
         self.fetch_action = QAction("Fetch", self)
-        self.fetch_action.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        self.fetch_action.setShortcut(QKeySequence("Ctrl+F"))
         self.fetch_action.triggered.connect(lambda: self.run_network_git("Fetch", ["fetch", "--prune"]))
         self.pull_action = QAction("Pull", self)
+        self.pull_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
         self.pull_action.triggered.connect(lambda: self.run_network_git("Pull", ["pull", "--ff-only"]))
         self.push_action = QAction("Push", self)
+        self.push_action.setShortcut(QKeySequence("Ctrl+P"))
         self.push_action.triggered.connect(self.push_repository)
         self.remotes_action = QAction("Remotes…", self)
         self.remotes_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
@@ -2167,6 +2175,7 @@ class GittenWindow(QMainWindow):
         self.authentication_action.triggered.connect(self.show_remote_authentication)
 
         self.stage_action = QAction("Stage", self)
+        self.stage_action.setShortcut(QKeySequence("Ctrl+S"))
         self.stage_action.triggered.connect(self.stage_selected)
         self.unstage_action = QAction("Unstage", self)
         self.unstage_action.triggered.connect(self.unstage_selected)
@@ -2179,6 +2188,7 @@ class GittenWindow(QMainWindow):
         self.unstage_hunk_action = QAction("Unstage Hunk", self)
         self.unstage_hunk_action.triggered.connect(self.unstage_selected_hunk)
         self.stage_all_action = QAction("Stage All", self)
+        self.stage_all_action.setShortcut(QKeySequence("Ctrl+Shift+S"))
         self.stage_all_action.triggered.connect(self.stage_all)
         self.unstage_all_action = QAction("Unstage All", self)
         self.unstage_all_action.triggered.connect(self.unstage_all)
@@ -3864,7 +3874,7 @@ class GittenWindow(QMainWindow):
             ("GitHub CLI executable", gh_path),
             ("Python executable", sys.executable),
             ("Platform", platform.platform()),
-            ("Preferences", str(self.runtime_paths.config_path)),
+            ("Configuration", str(self.runtime_paths.config_path)),
         )
 
     def show_runtime(self) -> None:
@@ -3886,12 +3896,16 @@ class GittenWindow(QMainWindow):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         dialog.git_labels = {}
         for label_text, value in self._runtime_rows():
+            name_label = QLabel(f"{label_text}:", dialog)
+            name_font = name_label.font()
+            name_font.setBold(True)
+            name_label.setFont(name_font)
             value_label = QLabel(value, dialog)
             if label_text in ("Git Version", "Git executable"):
                 dialog.git_labels[label_text] = value_label
             value_label.setWordWrap(True)
             value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            form.addRow(f"{label_text}:", value_label)
+            form.addRow(name_label, value_label)
         layout.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
         buttons.rejected.connect(dialog.close)
@@ -3956,13 +3970,10 @@ class GittenWindow(QMainWindow):
         description.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(description)
 
-        configuration_path = str(self.runtime_paths.config_path).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         details = QLabel(
             '<a href="https://github.com/pythoine/gitten">https://github.com/pythoine/gitten</a><br>'
             "Built with Python and PyQt6.<br>"
-            f"<b>Configuration:</b> {configuration_path}<br><br>"
-            "Copyright © 2026 Bruno Machado<br>"
-            '[<a href="https://github.com/brunonlinespace/">https://github.com/brunonlinespace/</a>]<br>'
+            'Copyright © 2026 Bruno Machado (<a href="https://github.com/brunonlinespace/">brunonlinespace</a>)<br>'
             "Licensed under the GNU General Public License v3 or later.",
             dialog,
         )

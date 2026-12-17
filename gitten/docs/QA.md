@@ -1,3 +1,14 @@
+# gitten 0.2.4 — Repository access and presentation QA
+
+- At multiple window heights, verify the start-page identity/actions remain top-aligned and both repository lists expand equally through the remaining vertical space.
+- Verify Manage Repositories search filters registered repositories by label or folder path without changing registrations; clear the query and confirm all entries return.
+- Verify the five exact shortcut mappings on live actions and in Keyboard Shortcuts, with the superseded Fetch shortcut absent.
+- Verify About contains the linked `brunonlinespace` word directly after Bruno Machado, with no separate publisher URL or Configuration line.
+- Verify Runtime uses bold field names including colons, normal-weight values and the Configuration label.
+- Verify `gitten/requirements.txt` is the only runtime requirements file and both source instructions and AppImage builder use it.
+
+---
+
 # gitten 0.2.3 — Shutdown QA
 
 - Close after repository reads have completed: timers and watcher callbacks stop, worker signal connections are released, and the main window is deleted before `QApplication` cleanup.

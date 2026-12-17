@@ -10,17 +10,18 @@ class PackagingTests(unittest.TestCase):
     def test_canonical_root_contract(self) -> None:
         dirs = sorted(p.name for p in ROOT.iterdir() if p.is_dir() and p.name != "__pycache__")
         self.assertEqual(dirs, ["gitten"])
-        for name in ("main.py", "suite-pythoine-component.json", "README.md", "LICENSE", "requirements.txt"):
+        for name in ("main.py", "suite-pythoine-component.json", "README.md", "LICENSE"):
             self.assertTrue((ROOT / name).is_file(), name)
         self.assertFalse((PROGRAM / "LICENSE").exists())
-        self.assertFalse((PROGRAM / "requirements.txt").exists())
+        self.assertTrue((PROGRAM / "requirements.txt").is_file())
+        self.assertFalse((ROOT / "requirements.txt").exists())
         self.assertFalse((PROGRAM / "docs/README.md").exists())
 
     def test_component_identity(self) -> None:
         data = json.loads((ROOT / "suite-pythoine-component.json").read_text(encoding="utf-8"))
         self.assertEqual(data["id"], "gitten")
         self.assertEqual(data["name"], "gitten")
-        self.assertEqual(data["version"], "0.2.3")
+        self.assertEqual(data["version"], "0.2.4")
         self.assertEqual(data["publisher_id"], "brunonlinespace")
         self.assertEqual(data["component_kind"], "extension")
         self.assertEqual(data["portable_command"], ["main.py"])
@@ -37,11 +38,11 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("%F", text)
         self.assertIn("Icon=gitten", text)
         self.assertIn("StartupWMClass=gitten", text)
-        self.assertIn("X-AppImage-Version=0.2.3", text)
+        self.assertIn("X-AppImage-Version=0.2.4", text)
         meta = (PROGRAM / "packaging/appimage/io.github.brunonlinespace.gitten.metainfo.xml").read_text(encoding="utf-8")
         self.assertIn("<id>io.github.brunonlinespace.gitten</id>", meta)
         self.assertIn("<name>gitten</name>", meta)
-        self.assertIn('<release version="0.2.3"', meta)
+        self.assertIn('<release version="0.2.4"', meta)
 
     def test_required_launchers_are_executable(self) -> None:
         for path in (ROOT / "main.py", PROGRAM / "tools/release_check.py", PROGRAM / "packaging/fedora/build-appimage.sh", PROGRAM / "packaging/fedora/test-appimage.sh", PROGRAM / "packaging/appimage/AppRun", PROGRAM / "portable/run-gitten.sh"):
@@ -52,7 +53,8 @@ class PackagingTests(unittest.TestCase):
         builder = (PROGRAM / "packaging/fedora/build-appimage.sh").read_text(encoding="utf-8")
         self.assertIn('(str(source_root / "README.md"), ".")', spec)
         self.assertIn('"$SOURCE_ROOT/README.md" "$APPDIR/usr/share/doc/gitten/README.md"', builder)
-        self.assertIn('APP_VERSION="0.2.3"', builder)
+        self.assertIn('python -m pip install -r "$PROGRAM_ROOT/requirements.txt"', builder)
+        self.assertIn('APP_VERSION="0.2.4"', builder)
 
     def test_builder_is_non_privileged(self) -> None:
         text = (PROGRAM / "packaging/fedora/build-appimage.sh").read_text(encoding="utf-8")

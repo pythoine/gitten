@@ -14,7 +14,7 @@
 
 gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-Current release: **0.2.3**
+Current release: **0.2.4**
 
 Repository: <https://github.com/pythoine/gitten>
 
@@ -248,9 +248,13 @@ The official gitten artwork is the dark roundel with Git branch/node and paw-pri
 | Previous Repository | `Ctrl+Up` |
 | Next Repository | `Ctrl+Down` |
 | Refresh | `F5` |
-| Fetch | `Ctrl+Shift+F` |
+| Fetch | `Ctrl+F` |
+| Pull | `Ctrl+Shift+P` |
+| Push | `Ctrl+P` |
 | Branches… | `Ctrl+B` |
 | Remotes… | `Ctrl+Shift+R` |
+| Stage | `Ctrl+S` |
+| Stage All | `Ctrl+Shift+S` |
 | Commit Staged | `Ctrl+Enter` |
 | Focus Changes | `Ctrl+1` |
 | Focus Diff | `Ctrl+2` |
@@ -271,7 +275,7 @@ Install the declared Python runtime dependency from the extracted source root:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r gitten/requirements.txt
 ```
 
 Run gitten through the canonical source entry point:

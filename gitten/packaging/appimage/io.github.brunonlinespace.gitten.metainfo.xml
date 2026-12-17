@@ -11,5 +11,5 @@
   <launchable type="desktop-id">gitten.desktop</launchable>
   <provides><binary>gitten</binary></provides>
   <categories><category>Development</category><category>RevisionControl</category></categories>
-  <releases><release version="0.2.3" date="2026-12-16"/></releases>
+  <releases><release version="0.2.4" date="2026-12-17"/></releases>
 </component>
