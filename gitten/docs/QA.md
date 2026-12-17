@@ -1,3 +1,30 @@
+# gitten 0.2.3 — Shutdown QA
+
+- Close after repository reads have completed: timers and watcher callbacks stop, worker signal connections are released, and the main window is deleted before `QApplication` cleanup.
+- Close while a read-only worker exceeds the five-second drain boundary: the window remains alive, monitoring resumes, and a retry message is shown.
+- Confirm active local mutations retain their existing close guard and active network operations retain their existing confirmation/termination path.
+- Run the app-close path repeatedly under a native PyQt6 environment; Fedora 44 / KDE Wayland reproduction remains the decisive runtime qualification.
+
+---
+
+# gitten 0.2.2 — Commit Message QA
+
+- Verify Commit Message follows the separator after Unstage All and immediately precedes the commit action.
+- Verify exclusive Ask every time and Custom… selection, saved preference restoration, cancellation and preservation of in-progress edits.
+- Verify the editable field is pre-filled after opening a repository and after a successful commit. No commit occurs from selecting a preference.
+
+---
+
+# gitten 0.2.1 — Visit Online QA
+
+- Verify header link directly follows repository name on one row; local path remains below.
+- Verify URL conversion, origin priority, unique fallback, credential-free browser URLs and rejection of local/unsupported/malformed destinations.
+- Verify link visibility and tooltip update through repository switches, remote edits/removal, Refresh and close; clicking must re-resolve the active configuration and never open a previous repository.
+- Verify actual link activation and browser URL routing without contacting remotes.
+- Run cumulative tests and release gates; native PyQt6/Fedora remains a distinct runtime qualification.
+
+---
+
 # gitten 0.2.0 — Help menu parity QA
 
 - Assert exact Help order, names and separators; Documentation F1 and Git Terminology Shift+F1 must be unique QAction shortcuts.

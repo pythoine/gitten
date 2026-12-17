@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import (
-    PYQT_VERSION_STR, QT_VERSION_STR, QEvent, QFileSystemWatcher, QObject, QProcess,
+    PYQT_VERSION_STR, QT_VERSION_STR, QCoreApplication, QEvent, QFileSystemWatcher, QObject, QProcess,
     QProcessEnvironment, QRunnable, QThreadPool, QTimer, Qt, QUrl, pyqtSignal, pyqtSlot,
 )
 from PyQt6.QtGui import (
@@ -64,6 +64,7 @@ from gitten.github_auth import (
     parse_github_status, remote_auth_target, sanitize_auth_output,
 )
 from gitten.runtime_paths import RuntimePaths
+from gitten.remote_web import select_remote_web_url
 from gitten.repository_registry import RepositoryRecord, RepositoryRegistry
 
 MAX_CONFIG_SIZE = 64 * 1024
@@ -1676,6 +1677,7 @@ class GittenWindow(QMainWindow):
         self._diff_token = 0
         self._history_token = 0
         self._local_mutation_busy = False
+        self._shutting_down = False
         self.git_process.errorOccurred.connect(self._network_error)
         self._diff_hunks: list[DiffHunk] = []
         self._current_hunk_index = -1
@@ -1714,6 +1716,8 @@ class GittenWindow(QMainWindow):
                 pass
 
     def _run_background(self, function, on_result, *, on_error=None) -> None:
+        if self._shutting_down:
+            return
         repo = self.repository
         worker = GitWorker(function)
         self._workers.append(worker)
@@ -1724,11 +1728,11 @@ class GittenWindow(QMainWindow):
                 pass
         def result(value) -> None:
             cleanup()
-            if self.repository is repo:
+            if not self._shutting_down and self.repository is repo:
                 on_result(value)
         def error(exc) -> None:
             cleanup()
-            if self.repository is not repo:
+            if self._shutting_down or self.repository is not repo:
                 return
             if on_error is not None:
                 on_error(exc)
@@ -1762,6 +1766,7 @@ class GittenWindow(QMainWindow):
     def _load_preferences(self) -> None:
         self.last_repository = ""
         self.theme = "system"
+        self.default_commit_message = ""
         path = self.runtime_paths.config_path
         if not path.is_file():
             for legacy in self.runtime_paths.legacy_config_paths:
@@ -1790,6 +1795,9 @@ class GittenWindow(QMainWindow):
             saved_theme = data.get("appimage_theme")
         if saved_theme in {"dark", "light", "system"}:
             self.theme = saved_theme
+        message = data.get("default_commit_message")
+        if isinstance(message, str):
+            self.default_commit_message = message.strip().replace("\n", " ").replace("\r", " ")[:4096]
 
     def _save_preferences(self) -> None:
         root = self.runtime_paths.config_root
@@ -1801,6 +1809,7 @@ class GittenWindow(QMainWindow):
             "repositories": self.repository_registry.serialise(),
             "active_repository_id": self.repository_registry.active_repository_id,
             "theme": self.theme,
+            "default_commit_message": self.default_commit_message,
         }
         temp = root / ".gitten.json.tmp"
         temp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -1944,12 +1953,26 @@ class GittenWindow(QMainWindow):
         repo_identity_layout.setContentsMargins(0, 0, 0, 0)
         repo_identity_layout.setSpacing(0)
         self.repo_label = QLabel("No repository open", repo_identity)
+        self.repo_label.setTextFormat(Qt.TextFormat.PlainText)
         font = self.repo_label.font()
         font.setBold(True)
         self.repo_label.setFont(font)
+        self.repo_online_link = QLabel('· <a href="visit-online">Visit Online…</a>', repo_identity)
+        self.repo_online_link.setTextFormat(Qt.TextFormat.RichText)
+        self.repo_online_link.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.repo_online_link.setOpenExternalLinks(False)
+        self.repo_online_link.linkActivated.connect(self.open_repository_online)
+        self.repo_online_link.hide()
+        name_row = QHBoxLayout()
+        name_row.setContentsMargins(0, 0, 0, 0)
+        name_row.setSpacing(5)
+        name_row.addWidget(self.repo_label)
+        name_row.addWidget(self.repo_online_link)
+        name_row.addStretch(1)
         self.repo_path_label = QLabel("", repo_identity)
         self.repo_path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        repo_identity_layout.addWidget(self.repo_label)
+        repo_identity_layout.addLayout(name_row)
         repo_identity_layout.addWidget(self.repo_path_label)
         self.branch_state_label = QLabel("", central)
         self.branch_combo = QComboBox(central)
@@ -2062,6 +2085,7 @@ class GittenWindow(QMainWindow):
 
         commit_row = QHBoxLayout()
         self.commit_message = QLineEdit(central)
+        self.commit_message.setText(self.default_commit_message)
         self.commit_message.setPlaceholderText("Commit message…")
         self.commit_message.returnPressed.connect(self.commit_staged)
         self.commit_message.textChanged.connect(self._update_commit_state)
@@ -2161,6 +2185,16 @@ class GittenWindow(QMainWindow):
         self.commit_action = QAction("Commit Staged", self)
         self.commit_action.setShortcut(QKeySequence("Ctrl+Enter"))
         self.commit_action.triggered.connect(self.commit_staged)
+        self.commit_message_group = QActionGroup(self)
+        self.commit_message_group.setExclusive(True)
+        self.ask_commit_message_action = QAction("Ask every time", self, checkable=True)
+        self.custom_commit_message_action = QAction("Custom…", self, checkable=True)
+        for action in (self.ask_commit_message_action, self.custom_commit_message_action):
+            self.commit_message_group.addAction(action)
+        self.ask_commit_message_action.setChecked(not bool(self.default_commit_message))
+        self.custom_commit_message_action.setChecked(bool(self.default_commit_message))
+        self.ask_commit_message_action.triggered.connect(self.ask_commit_message_every_time)
+        self.custom_commit_message_action.triggered.connect(self.configure_commit_message)
 
         self.focus_changes_action = QAction("Focus Changes", self)
         self.focus_changes_action.setShortcut(QKeySequence("Ctrl+1"))
@@ -2247,6 +2281,8 @@ class GittenWindow(QMainWindow):
         changes_menu.addAction(self.stage_all_action)
         changes_menu.addAction(self.unstage_all_action)
         changes_menu.addSeparator()
+        self.commit_message_menu = changes_menu.addMenu("Commit Message")
+        self.commit_message_menu.addActions([self.ask_commit_message_action, self.custom_commit_message_action])
         changes_menu.addAction(self.commit_action)
 
         view_menu = self.menuBar().addMenu("&View")
@@ -2569,6 +2605,7 @@ class GittenWindow(QMainWindow):
         if self.remotes_dialog is not None:
             self.remotes_dialog.close()
         self.repository = None
+        self._set_repository_online_link(None)
         self.repository_registry.set_active("")
         self.monitor_debounce.stop()
         self._configure_repository_monitor()
@@ -2585,7 +2622,7 @@ class GittenWindow(QMainWindow):
             was_blocked = widget.blockSignals(True)
             widget.clear()
             widget.blockSignals(was_blocked)
-        self.commit_message.clear()
+        self.commit_message.setText(self.default_commit_message)
         self.diff_title.setText("Diff")
         self.diff_view.setPlainText("Select one or more changed files.")
         self._update_hunk_controls()
@@ -2800,12 +2837,14 @@ class GittenWindow(QMainWindow):
         self._update_window_title()
         has_repo = self.repository is not None
         busy = self._git_busy()
-        has_remotes = False
+        remotes = []
         if has_repo:
             try:
-                has_remotes = bool(self.repository.remotes())
+                remotes = self.repository.remotes()
             except GitError:
-                has_remotes = False
+                remotes = []
+        has_remotes = bool(remotes)
+        self._set_repository_online_link(select_remote_web_url(remotes))
         self.open_action.setEnabled(not busy)
         self.clone_action.setEnabled(not busy)
         self.init_action.setEnabled(not busy)
@@ -3217,6 +3256,29 @@ class GittenWindow(QMainWindow):
                 self.statusBar().showMessage(output.splitlines()[0], 8000)
         self._run_mutation_background("Revert Commit", lambda: repo.revert_commit(oid), completed)
 
+    def _set_default_commit_message(self, message: str) -> None:
+        previous = self.default_commit_message
+        self.default_commit_message = message.strip()[:4096]
+        self.ask_commit_message_action.setChecked(not bool(self.default_commit_message))
+        self.custom_commit_message_action.setChecked(bool(self.default_commit_message))
+        if not self.commit_message.text() or self.commit_message.text() == previous:
+            self.commit_message.setText(self.default_commit_message)
+        self._save_preferences()
+
+    def ask_commit_message_every_time(self) -> None:
+        self._set_default_commit_message("")
+
+    def configure_commit_message(self) -> None:
+        message, accepted = QInputDialog.getText(
+            self, app_dialog_title("Commit Message"), "Default commit message:",
+            QLineEdit.EchoMode.Normal, self.default_commit_message,
+        )
+        if accepted and message.strip():
+            self._set_default_commit_message(message)
+        else:
+            self.ask_commit_message_action.setChecked(not bool(self.default_commit_message))
+            self.custom_commit_message_action.setChecked(bool(self.default_commit_message))
+
     def commit_staged(self) -> None:
         if self.repository is None:
             return
@@ -3244,7 +3306,7 @@ class GittenWindow(QMainWindow):
                     return
             else:
                 self.show_git_error(exc); return
-        self.commit_message.clear()
+        self.commit_message.setText(self.default_commit_message)
         self.statusBar().showMessage(output.splitlines()[0] if output else "Commit created", 8000)
         self.refresh_repository()
 
@@ -3386,6 +3448,24 @@ class GittenWindow(QMainWindow):
         path = (self.repository.root / entries[0][0].path.rstrip("/")).resolve()
         if path.exists():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _set_repository_online_link(self, url: str | None) -> None:
+        self.repo_online_link.setToolTip(url or "")
+        self.repo_online_link.setVisible(bool(url))
+
+    def open_repository_online(self, _link: str = "") -> None:
+        """Re-resolve the current repository's remote before opening a browser."""
+        repo = self.repository
+        try:
+            url = select_remote_web_url(repo.remotes()) if repo is not None else None
+        except (GitError, OSError, subprocess.SubprocessError):
+            url = None
+        self._set_repository_online_link(url)
+        if url is None:
+            return
+        if not QDesktopServices.openUrl(QUrl(url)):
+            QMessageBox.warning(self, app_dialog_title("Visit Online"),
+                                "The online repository could not be opened.")
 
     def open_repository_folder(self) -> None:
         if self.repository is not None:
@@ -3903,6 +3983,38 @@ class GittenWindow(QMainWindow):
     def show_git_error(self, error: object) -> None:
         QMessageBox.warning(self, app_dialog_title("Git Error"), str(error))
 
+    def _prepare_shutdown(self) -> bool:
+        """Quiesce child Qt objects before QApplication begins final cleanup."""
+        if self._shutting_down:
+            return True
+        self._shutting_down = True
+        self.monitor_debounce.stop()
+        self.monitor_reconcile.stop()
+        self.repository_watcher.blockSignals(True)
+        self._working_refresh_token += 1
+        self._repository_refresh_token += 1
+        self._diff_token += 1
+        self._history_token += 1
+
+        # Read-only workers are normally brief, but they must finish while the
+        # window and their signal receivers are still valid. If one does not,
+        # retain the live window and let the user retry instead of tearing Qt
+        # wrappers down underneath it.
+        if not self.thread_pool.waitForDone(5000):
+            self.repository_watcher.blockSignals(False)
+            self.monitor_reconcile.start()
+            self._shutting_down = False
+            return False
+
+        for worker in self._workers:
+            for signal in (worker.signals.result, worker.signals.error):
+                try:
+                    signal.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+        self._workers.clear()
+        return True
+
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self._local_mutation_busy:
             QMessageBox.information(
@@ -3922,6 +4034,13 @@ class GittenWindow(QMainWindow):
                 event.ignore(); return
             self.git_process.kill()
             self.git_process.waitForFinished(2000)
+        if not self._prepare_shutdown():
+            QMessageBox.information(
+                self,
+                app_dialog_title("Git Operation Running"),
+                "A background repository read is still finishing. Try closing gitten again in a moment.",
+            )
+            event.ignore(); return
         self._save_preferences()
         event.accept()
 
@@ -3944,4 +4063,11 @@ def main(argv: list[str] | None = None) -> int:
     app.setDesktopFileName("gitten")
     window = GittenWindow(args.repository)
     window.show()
-    return app.exec()
+    exit_code = app.exec()
+    # Closing the last window ends the event loop, but QMainWindow is not
+    # delete-on-close by default. Destroy it and all Qt children before the
+    # QApplication wrapper is released; leaving both to Python frame cleanup
+    # can make SIP visit partially destroyed wrappers at process exit.
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    return exit_code

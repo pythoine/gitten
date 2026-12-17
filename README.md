@@ -14,11 +14,9 @@
 
 gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-Current release: **0.2.0**
+Current release: **0.2.3**
 
 Repository: <https://github.com/pythoine/gitten>
-
-Publisher: **brunonlinespace**
 
 ## What gitten is
 
@@ -58,6 +56,8 @@ gitten keeps its command structure compact:
 **File · Repository · Changes · View · Help**
 
 The main window combines repository status, branch selection, working changes, diff/review information, history, and the commit controls in one workspace. The working area uses three permanent horizontal panes — **Changes · Diff · History** — rather than hiding Changes and History behind tabs. The fixed Repository toolbar provides the most common repository-wide actions: **Open Repository, Refresh, Fetch, Pull, and Push**, with Fetch, Pull and Push aligned to the far right.
+
+The repository name is followed by **Visit Online…** when an unambiguous browser-compatible remote is available. It prefers `origin`, opens the current repository’s web page, and is hidden for local-only or ambiguous remote configurations.
 
 ### File
 
@@ -130,6 +130,8 @@ Help provides:
 Git Terminology is a retained, searchable reference that explains Git terms in plain language and relates them to the corresponding gitten workflow.
 
 ## Changes and staging
+
+The **Changes → Commit Message** submenu offers **Ask every time** and **Custom…**. A custom default is saved in gitten preferences and pre-fills the editable commit message field when a repository is opened and after each successful commit. Choosing Ask every time clears the saved default. Commits always require an explicit action.
 
 gitten reads the working tree into four practical groups: **Staged**, **Changes**, **Untracked**, and **Conflicts**.
 

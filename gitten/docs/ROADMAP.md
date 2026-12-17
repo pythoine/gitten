@@ -29,6 +29,8 @@
 
 - **gitten 0.2.0** — Help menu parity, local README/F1, terminology Shift+F1 and GitHub links.
 
-## Post-0.2.0 candidates
+- **gitten 0.2.1** — active repository Visit Online header link, derived from configured remote.
+
+## Post-0.2.1 candidates
 
 Further changes should be based only on accepted issued sources. Advanced rebase/stash/submodule/worktree/provider features remain separate decisions. Mounted-drive/GitHub Drive work remains outside the roadmap.

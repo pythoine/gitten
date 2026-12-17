@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from enum import IntFlag
 from unittest.mock import Mock, patch
 
-from gitten.git_backend import GitError, GitRepository, NotGitRepositoryError
+from gitten.git_backend import GitError, GitRepository, NotGitRepositoryError, Remote
 from gitten.repository_registry import RepositoryRegistry
 
 APP_TREE = ast.parse((Path(__file__).resolve().parents[1] / "app.py").read_text())
@@ -200,29 +200,95 @@ class RepositoryWorkflowTests(unittest.TestCase):
     def test_switch_reset_clears_all_repository_bound_state(self):
         widgets = {name: Mock() for name in ("changes_tree", "history_list", "history_files", "branch_combo", "commit_message", "diff_title", "diff_view")}
         state = SimpleNamespace(repository=object(), repository_registry=RepositoryRegistry(),
+                                default_commit_message="",
                                 _repository_refresh_token=1, _working_refresh_token=1, _diff_token=1, _history_token=1,
                                 branch_dialog=Mock(), remotes_dialog=Mock(), monitor_debounce=Mock(),
                                 _configure_repository_monitor=Mock(), _update_hunk_controls=Mock(),
+                                _set_repository_online_link=Mock(),
                                 _update_history_buttons=Mock(), _update_change_buttons=Mock(),
                                 _diff_context="history", _selected_history_oid="old", _selected_history_path="old.txt",
                                 _current_changes=["old"], _diff_hunks=["old"], **widgets)
         reset = source_method("GittenWindow", "_reset_repository_session")
         reset(state)
         self.assertIsNone(state.repository)
+        state._set_repository_online_link.assert_called_once_with(None)
         self.assertEqual(state._diff_context, "changes")
         self.assertEqual(state._current_changes, [])
         self.assertEqual(state._diff_hunks, [])
         self.assertIsNone(state._selected_history_oid)
         self.assertIsNone(state._selected_history_path)
         self.assertEqual((state._repository_refresh_token, state._working_refresh_token, state._diff_token, state._history_token), (2, 2, 2, 2))
-        for name in ("changes_tree", "history_list", "history_files", "branch_combo", "commit_message"):
+        widgets["commit_message"].setText.assert_called_once_with(state.default_commit_message)
+        for name in ("changes_tree", "history_list", "history_files", "branch_combo"):
             widgets[name].clear.assert_called_once()
         widgets["diff_title"].setText.assert_called_once_with("Diff")
         widgets["diff_view"].setPlainText.assert_called_once_with("Select one or more changed files.")
 
+    def test_visit_online_uses_current_remote_and_never_a_stale_url(self):
+        from gitten.remote_web import select_remote_web_url
+        services, url, box = Mock(), Mock(), Mock()
+        services.openUrl.return_value = True
+        repo = Mock()
+        state = SimpleNamespace(repository=repo, _set_repository_online_link=Mock())
+        visit = source_method(
+            "GittenWindow", "open_repository_online",
+            select_remote_web_url=select_remote_web_url, QDesktopServices=services,
+            QUrl=url, QMessageBox=box, GitError=GitError,
+            subprocess=subprocess, app_dialog_title=str,
+        )
+        repo.remotes.return_value = [Remote("origin", "git@github.com:owner/current.git", "")]
+        visit(state, "visit-online")
+        url.assert_called_once_with("https://github.com/owner/current")
+        services.openUrl.assert_called_once_with(url.return_value)
+        state._set_repository_online_link.assert_called_with("https://github.com/owner/current")
+        repo.remotes.return_value = [Remote("origin", "/tmp/local.git", "")]
+        services.openUrl.reset_mock()
+        visit(state)
+        services.openUrl.assert_not_called()
+        state._set_repository_online_link.assert_called_with(None)
+        repo.remotes.side_effect = GitError("unavailable")
+        visit(state)
+        services.openUrl.assert_not_called()
+        state._set_repository_online_link.assert_called_with(None)
+        state.repository = None
+        visit(state)
+        services.openUrl.assert_not_called()
+        state._set_repository_online_link.assert_called_with(None)
+
+    def test_visit_online_visibility_has_no_persisted_or_raw_url(self):
+        link = Mock()
+        state = SimpleNamespace(repo_online_link=link)
+        show = source_method("GittenWindow", "_set_repository_online_link")
+        show(state, "https://github.com/owner/repo")
+        link.setToolTip.assert_called_with("https://github.com/owner/repo")
+        link.setVisible.assert_called_with(True)
+        show(state, None)
+        link.setToolTip.assert_called_with("")
+        link.setVisible.assert_called_with(False)
+
+    def test_default_commit_message_preserves_manual_edits(self):
+        setter = source_method("GittenWindow", "_set_default_commit_message")
+        state = SimpleNamespace(default_commit_message="", ask_commit_message_action=Mock(),
+                                custom_commit_message_action=Mock(), commit_message=Mock(),
+                                _save_preferences=Mock())
+        state.commit_message.text.return_value = ""
+        setter(state, "  Update project  ")
+        self.assertEqual(state.default_commit_message, "Update project")
+        state.commit_message.setText.assert_called_with("Update project")
+        state.commit_message.setText.reset_mock()
+        state.commit_message.text.return_value = "An in-progress message"
+        setter(state, "Another default")
+        state.commit_message.setText.assert_not_called()
+        state.commit_message.text.return_value = "Another default"
+        setter(state, "")
+        state.commit_message.setText.assert_called_with("")
+        state.ask_commit_message_action.setChecked.assert_called_with(True)
+        self.assertEqual(state._save_preferences.call_count, 3)
+
     def test_stale_worker_result_and_error_ignored_after_switch(self):
         worker = Mock()
-        state = SimpleNamespace(repository=object(), _workers=[], thread_pool=Mock(), show_git_error=Mock())
+        state = SimpleNamespace(repository=object(), _workers=[], thread_pool=Mock(),
+                                show_git_error=Mock(), _shutting_down=False)
         run = source_method("GittenWindow", "_run_background", GitWorker=lambda fn: worker)
         callback, error = Mock(), Mock()
         run(state, lambda: None, callback, on_error=error)
@@ -234,6 +300,61 @@ class RepositoryWorkflowTests(unittest.TestCase):
         callback.assert_not_called()
         error.assert_not_called()
         self.assertEqual(state._workers, [])
+
+    def test_shutdown_quiesces_qt_children_and_drains_workers(self):
+        worker = Mock()
+        state = SimpleNamespace(
+            _shutting_down=False,
+            monitor_debounce=Mock(), monitor_reconcile=Mock(), repository_watcher=Mock(),
+            _working_refresh_token=1, _repository_refresh_token=2,
+            _diff_token=3, _history_token=4,
+            thread_pool=Mock(), _workers=[worker],
+        )
+        state.thread_pool.waitForDone.return_value = True
+        prepare = source_method("GittenWindow", "_prepare_shutdown")
+        self.assertTrue(prepare(state))
+        self.assertTrue(state._shutting_down)
+        state.monitor_debounce.stop.assert_called_once_with()
+        state.monitor_reconcile.stop.assert_called_once_with()
+        state.repository_watcher.blockSignals.assert_called_once_with(True)
+        state.thread_pool.waitForDone.assert_called_once_with(5000)
+        self.assertEqual(
+            (state._working_refresh_token, state._repository_refresh_token,
+             state._diff_token, state._history_token),
+            (2, 3, 4, 5),
+        )
+        worker.signals.result.disconnect.assert_called_once_with()
+        worker.signals.error.disconnect.assert_called_once_with()
+        self.assertEqual(state._workers, [])
+
+    def test_shutdown_blocks_new_background_workers(self):
+        state = SimpleNamespace(
+            _shutting_down=True, repository=object(), _workers=[], thread_pool=Mock(),
+        )
+        run = source_method("GittenWindow", "_run_background", GitWorker=Mock())
+        run(state, Mock(), Mock())
+        state.thread_pool.start.assert_not_called()
+        self.assertEqual(state._workers, [])
+
+    def test_shutdown_refuses_unsafe_teardown_while_worker_is_running(self):
+        worker = Mock()
+        state = SimpleNamespace(
+            _shutting_down=False,
+            monitor_debounce=Mock(), monitor_reconcile=Mock(), repository_watcher=Mock(),
+            _working_refresh_token=0, _repository_refresh_token=0,
+            _diff_token=0, _history_token=0,
+            thread_pool=Mock(), _workers=[worker],
+        )
+        state.thread_pool.waitForDone.return_value = False
+        prepare = source_method("GittenWindow", "_prepare_shutdown")
+        self.assertFalse(prepare(state))
+        self.assertFalse(state._shutting_down)
+        self.assertEqual(
+            [call.args for call in state.repository_watcher.blockSignals.call_args_list],
+            [(True,), (False,)],
+        )
+        state.monitor_reconcile.start.assert_called_once_with()
+        self.assertEqual(state._workers, [worker])
 
     def test_repository_navigation_follows_registration_order_without_wrap(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -107,6 +107,61 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         fetch = toolbar.widgetForAction(self.window.fetch_action)
         self.assertGreater(fetch.geometry().left(), toolbar.width() // 2)
 
+    def test_commit_message_default_menu_and_persistence(self):
+        self.window.open_repository(self.a.root)
+        self.drain()
+        menu = self.window.commit_message_menu
+        self.assertEqual([a.text() for a in menu.actions()], ["Ask every time", "Custom…"])
+        with patch("gitten.app.QInputDialog.getText", return_value=("Update project", True)):
+            self.window.custom_commit_message_action.trigger()
+        self.assertEqual(self.window.commit_message.text(), "Update project")
+        self.assertTrue(self.window.custom_commit_message_action.isChecked())
+        self.window.commit_message.setText("Work in progress")
+        with patch("gitten.app.QInputDialog.getText", return_value=("Other default", True)):
+            self.window.custom_commit_message_action.trigger()
+        self.assertEqual(self.window.commit_message.text(), "Work in progress")
+        with patch("gitten.app.QInputDialog.getText", return_value=("", False)):
+            self.window.custom_commit_message_action.trigger()
+        self.assertEqual(self.window.default_commit_message, "Other default")
+        self.window._load_preferences()
+        self.assertEqual(self.window.default_commit_message, "Other default")
+        self.window.ask_commit_message_action.trigger()
+        self.assertEqual(self.window.default_commit_message, "")
+        self.assertEqual(self.window.commit_message.text(), "Work in progress")
+        self.assertTrue(self.window.ask_commit_message_action.isChecked())
+
+    def test_visit_online_link_tracks_active_repository_and_remote_changes(self):
+        self.a.add_remote("origin", "git@github.com:owner/Alpha.git")
+        self.b.add_remote("origin", "https://github.com/owner/Beta.git")
+        self.window.open_repository(self.a.root)
+        self.drain()
+        link = self.window.repo_online_link
+        self.assertFalse(link.isHidden())
+        self.assertEqual(link.toolTip(), "https://github.com/owner/Alpha")
+        with patch("gitten.app.QDesktopServices") as services:
+            services.openUrl.return_value = True
+            link.linkActivated.emit("visit-online")
+            self.assertEqual(services.openUrl.call_args.args[0].toString(),
+                             "https://github.com/owner/Alpha")
+            self.window.open_repository(self.b.root)
+            self.drain()
+            self.assertEqual(link.toolTip(), "https://github.com/owner/Beta")
+            # Changed outside the UI: click re-resolves instead of using stale tooltip.
+            self.b.set_remote_url("origin", "git@github.com:owner/Beta-renamed.git")
+            link.linkActivated.emit("visit-online")
+            self.assertEqual(services.openUrl.call_args.args[0].toString(),
+                             "https://github.com/owner/Beta-renamed")
+            self.assertEqual(link.toolTip(), "https://github.com/owner/Beta-renamed")
+            self.b.remove_remote("origin")
+            self.window._update_repository_state()
+            self.assertTrue(link.isHidden())
+            services.openUrl.reset_mock()
+            link.linkActivated.emit("visit-online")
+            services.openUrl.assert_not_called()
+        self.window.close_repository()
+        self.assertTrue(link.isHidden())
+        self.assertEqual(link.toolTip(), "")
+
     def test_repository_menu_radio_actions_and_shortcut(self):
         from PyQt6.QtGui import QKeySequence
         self.window.open_repository(self.a.root)

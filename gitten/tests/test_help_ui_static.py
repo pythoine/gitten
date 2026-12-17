@@ -15,9 +15,20 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_plain_numeric_version_identity(self) -> None:
         init_text = INIT.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "0.2.0"', init_text)
+        self.assertIn('APP_VERSION = "0.2.3"', init_text)
         self.assertNotIn("RELEASE_LABEL", init_text)
         self.assertNotIn("RELEASE_LABEL", self.text)
+
+    def test_orderly_qt_shutdown_contract(self) -> None:
+        for marker in (
+            "def _prepare_shutdown(self) -> bool:",
+            "self.thread_pool.waitForDone(5000)",
+            "window.deleteLater()",
+            "QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)",
+        ):
+            self.assertIn(marker, self.text)
+        self.assertLess(self.text.index("window.deleteLater()"),
+                        self.text.index("QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)"))
 
     def test_terminology_is_floating_only(self) -> None:
         self.assertIn("class GitTerminologyDialog(QDialog)", self.text)
@@ -78,6 +89,19 @@ class HelpUiStaticTests(unittest.TestCase):
             self.assertIn(marker, self.text)
         self.assertEqual(self.text.count('QKeySequence("F1")'), 1)
         self.assertEqual(self.text.count('QKeySequence("Shift+F1")'), 1)
+
+    def test_commit_message_menu_placement(self) -> None:
+        menu = self.text.split('changes_menu = self.menuBar().addMenu("&Changes")', 1)[1].split(
+            'view_menu = self.menuBar().addMenu("&View")', 1)[0]
+        self.assertTrue(menu.rstrip().endswith(
+            'changes_menu.addAction(self.unstage_all_action)\n'
+            '        changes_menu.addSeparator()\n'
+            '        self.commit_message_menu = changes_menu.addMenu("Commit Message")\n'
+            '        self.commit_message_menu.addActions([self.ask_commit_message_action, self.custom_commit_message_action])\n'
+            '        changes_menu.addAction(self.commit_action)'))
+        self.assertIn('QAction("Ask every time", self, checkable=True)', self.text)
+        self.assertIn('QAction("Custom…", self, checkable=True)', self.text)
+        self.assertIn('"default_commit_message": self.default_commit_message', self.text)
 
     def test_about_family_geometry_and_content(self) -> None:
         for marker in ("dialog.setMinimumWidth(390)", "layout.setContentsMargins(24, 22, 24, 18)", "layout.setSpacing(10)", "112,", "QDialogButtonBox.StandardButton.Ok", "Built with Python and PyQt6.", "Friendly. Fast. Focused."):

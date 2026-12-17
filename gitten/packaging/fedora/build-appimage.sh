@@ -4,7 +4,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROGRAM_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
 SOURCE_ROOT="$(CDPATH= cd -- "$PROGRAM_ROOT/.." && pwd)"
-APP_VERSION="0.2.0"
+APP_VERSION="0.2.3"
 ARCH="${ARCH:-x86_64}"
 
 if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then

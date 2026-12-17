@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.2.0."""
+"""Static source-release checks for gitten 0.2.3."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.2.0"
+EXPECTED_VERSION = "0.2.3"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -134,7 +134,7 @@ def main() -> int:
         fail(f"root must contain exactly main.py as its Python file: {root_py}")
     if root_json != ["suite-pythoine-component.json"]:
         fail(f"root must contain exactly suite-pythoine-component.json as its JSON file: {root_json}")
-    for path in (ROOT/"README.md", ROOT/"LICENSE", ROOT/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"github_auth.py", PROGRAM/"repository_registry.py", PROGRAM/"assets/icons/gitten.png"):
+    for path in (ROOT/"README.md", ROOT/"LICENSE", ROOT/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"github_auth.py", PROGRAM/"remote_web.py", PROGRAM/"repository_registry.py", PROGRAM/"assets/icons/gitten.png"):
         if not path.is_file(): fail(f"missing required file: {path.relative_to(ROOT)}")
     for path in (ROOT/"main.py", PROGRAM/"tools/release_check.py", PROGRAM/"packaging/fedora/build-appimage.sh", PROGRAM/"packaging/fedora/test-appimage.sh", PROGRAM/"packaging/appimage/AppRun", PROGRAM/"portable/run-gitten.sh"):
         if path.stat().st_mode & 0o111 == 0:
@@ -189,7 +189,7 @@ def main() -> int:
     if EXPECTED_REPOSITORY not in app_text:
         fail("canonical Gitten repository URL missing from live About UI")
     if (PROGRAM / "github_release.py").exists() or "GitHub Releases…" in app_text or "Preview Release…" in app_text:
-        fail("rejected 0.1.3 GitHub Release integration must not be present in 0.2.0")
+        fail("rejected 0.1.3 GitHub Release integration must not be present in 0.2.2")
     if 'all(mode in {"unstaged", "untracked"} for _change, mode in entries)' not in app_text:
         fail("conflicted-file/multi-select discard UI guard missing")
     for marker in (
@@ -251,7 +251,7 @@ def main() -> int:
         'self._run_mutation_background("Revert Commit"',
     ):
         if marker not in app_text:
-            fail(f"0.2.0 identity/conflict/recovery/multiselect contract missing: {marker}")
+            fail(f"0.2.2 identity/conflict/recovery/multiselect contract missing: {marker}")
     for marker in (
         'class GitIdentity:', 'def identity(', 'def set_identity(', 'def clear_local_identity(',
         'def stage_many(', 'def unstage_many(', 'def discard_many(',
@@ -260,7 +260,7 @@ def main() -> int:
         'def commit_files(', 'def show_commit_file(', 'def restore_path(', 'def revert_commit(',
     ):
         if marker not in backend_text:
-            fail(f"0.2.0 backend contract missing: {marker}")
+            fail(f"0.2.2 backend contract missing: {marker}")
 
 
     auth_text=(PROGRAM/"github_auth.py").read_text(encoding="utf-8")
@@ -270,7 +270,7 @@ def main() -> int:
         'def sanitize_auth_output(', 'def parse_github_status(', 'def is_remote_authentication_error(',
     ):
         if marker not in auth_text:
-            fail(f"0.2.0 GitHub authentication helper contract missing: {marker}")
+            fail(f"0.2.2 GitHub authentication helper contract missing: {marker}")
     for marker in (
         'class RemoteAuthenticationDialog(QDialog)', 'QAction("Remote Authentication…", self)',
         'QPushButton("Sign in with Browser", self)', 'QPushButton("Check Status", self)',
@@ -280,10 +280,10 @@ def main() -> int:
         '("GitHub CLI", self._github_cli_version_text())',
     ):
         if marker not in app_text:
-            fail(f"0.2.0 graphical remote-authentication contract missing: {marker}")
+            fail(f"0.2.2 graphical remote-authentication contract missing: {marker}")
     for forbidden in ('Open Git Shell', 'password_edit', 'token_edit'):
         if forbidden in app_text:
-            fail(f"shell/secret-entry UI must not be part of 0.2.0: {forbidden}")
+            fail(f"shell/secret-entry UI must not be part of 0.2.2: {forbidden}")
     for marker in (
         'self.central_stack = QStackedWidget(self)',
         'QPushButton("Open Repository…", self.start_page)',
@@ -303,12 +303,12 @@ def main() -> int:
         'QKeySequence("Ctrl+Shift+/")',
     ):
         if marker not in app_text:
-            fail(f"0.2.0 UI/UX refinement contract missing: {marker}")
+            fail(f"0.2.2 UI/UX refinement contract missing: {marker}")
     if 'self.left_tabs = QTabWidget' in app_text:
-        fail("0.2.0 main workspace must not use Changes/History tabs")
+        fail("0.2.2 main workspace must not use Changes/History tabs")
     toolbar_body = app_text.split('    def _build_toolbar(self) -> None:', 1)[1].split('    def _rebuild_recent_menu(self) -> None:', 1)[0]
     if 'addSeparator()' in toolbar_body or 'spring.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)' not in toolbar_body:
-        fail("0.2.0 repository toolbar spacing contract failed")
+        fail("0.2.2 repository toolbar spacing contract failed")
     for marker in (
         'class RepositoriesDialog(QDialog)',
         'QAction("Manage Repositories…", self)',
@@ -321,7 +321,7 @@ def main() -> int:
         '"repositories": self.repository_registry.serialise()',
     ):
         if marker not in app_text:
-            fail(f"0.2.0 registered-Repositories contract missing: {marker}")
+            fail(f"0.2.2 registered-Repositories contract missing: {marker}")
     for marker in (
         'self.repository_action_group = QActionGroup(self)',
         'self.repository_action_group.setExclusive(True)',
@@ -333,10 +333,10 @@ def main() -> int:
         'except NotGitRepositoryError as exc:',
     ):
         if marker not in app_text:
-            fail(f"0.2.0 repository corrective contract missing: {marker}")
+            fail(f"0.2.2 repository corrective contract missing: {marker}")
     for forbidden in ('Ctrl+Alt+O', 'brand_name = QLabel("gitten", brand_widget)'):
         if forbidden in app_text:
-            fail(f"0.2.0 superseded presentation remains: {forbidden}")
+            fail(f"0.2.2 superseded presentation remains: {forbidden}")
     shortcuts_body = app_text.split('    def show_shortcuts(self) -> None:', 1)[1].split('    def show_terminology(self) -> None:', 1)[0]
     for marker in ('dialog.setObjectName("keyboardShortcutsDialog")', 'dialog.setModal(False)',
                    'dialog.resize(700, 560)', 'search.setPlaceholderText("Search commands or shortcuts")',
@@ -345,7 +345,7 @@ def main() -> int:
                    'table.setHorizontalHeaderLabels(["Command", "Shortcut"])',
                    'shortcut_query_matches(query, shortcut_tokens_value)', 'dialog.show()'):
         if marker not in shortcuts_body:
-            fail(f"0.2.0 Nuxpad shortcut-dialog transplant missing: {marker}")
+            fail(f"0.2.2 Nuxpad shortcut-dialog transplant missing: {marker}")
     for theme in ("dark", "light"):
         scope = PROGRAM / "assets/styles" / f"keyboard-shortcuts-{theme}.qss"
         if not scope.is_file() or "QDialog#keyboardShortcutsDialog QTableWidget" not in scope.read_text(encoding="utf-8"):
@@ -354,23 +354,23 @@ def main() -> int:
     if ('QPushButton("Refresh", self)' in branch_constructor or 'layout.addWidget(buttons)' in branch_constructor
             or 'row.addWidget(buttons)' not in branch_constructor
             or 'self.upstream_button.setMenu(self.upstream_menu)' not in branch_constructor):
-        fail("0.2.0 Branches single-row corrective contract failed")
+        fail("0.2.2 Branches single-row corrective contract failed")
     for marker in ('self.previous_repository_action.setShortcut(QKeySequence("Ctrl+Up"))',
                    'self.next_repository_action.setShortcut(QKeySequence("Ctrl+Down"))',
                    '("Git Version", self._git_version_text())'):
         if marker not in app_text:
-            fail(f"0.2.0 requested shortcut/runtime contract missing: {marker}")
+            fail(f"0.2.2 requested shortcut/runtime contract missing: {marker}")
     for marker in ('self.clone_action.setShortcut(QKeySequence("Ctrl+Shift+D"))',
                    'self.open_folder_action.setShortcut(QKeySequence("Ctrl+Shift+O"))',
                    'self.clone_action.triggered.connect(self.clone_repository)',
                    'self.open_folder_action.triggered.connect(self.open_repository_folder)',
                    'help_menu.addAction(self.runtime_action)'):
         if marker not in app_text:
-            fail(f"0.2.0 action corrective missing: {marker}")
+            fail(f"0.2.2 action corrective missing: {marker}")
     if ('git_version_action' in app_text or 'def show_git_version(' in app_text
             or app_text.count('QKeySequence("Ctrl+Shift+O")') != 1
             or app_text.count('QKeySequence("Ctrl+Shift+D")') != 1):
-        fail("0.2.0 redundant Git Version action or shortcut conflict")
+        fail("0.2.2 redundant Git Version action or shortcut conflict")
     help_body = app_text.split('help_menu = self.menuBar().addMenu("&Help")', 1)[1].split(
         '    def _build_toolbar', 1)[0]
     expected_help = [
@@ -381,7 +381,7 @@ def main() -> int:
         "help_menu.addAction(self.runtime_action)", "help_menu.addAction(self.about_action)",
     ]
     if [line.strip() for line in help_body.splitlines() if line.strip()] != expected_help:
-        fail("0.2.0 Help menu order or separators changed")
+        fail("0.2.2 Help menu order or separators changed")
     for marker in ('self.documentation_action.setShortcut(QKeySequence("F1"))',
                    'self.terminology_action.setShortcut(QKeySequence("Shift+F1"))',
                    'self.documentation_action.triggered.connect(self.open_documentation)',
@@ -389,24 +389,33 @@ def main() -> int:
                    'QUrl("https://github.com/pythoine/gitten")',
                    'QUrl("https://github.com/pythoine/gitten/issues/new")'):
         if marker not in app_text:
-            fail(f"0.2.0 Help action contract missing: {marker}")
+            fail(f"0.2.2 Help action contract missing: {marker}")
     if '(str(source_root / "README.md"), ".")' not in (PROGRAM / "packaging/pyinstaller/gitten.spec").read_text(encoding="utf-8"):
-        fail("0.2.0 frozen documentation missing")
+        fail("0.2.2 frozen documentation missing")
     builder = (PROGRAM / "packaging/fedora/build-appimage.sh").read_text(encoding="utf-8")
     if f'APP_VERSION="{EXPECTED_VERSION}"' not in builder:
         fail("AppImage builder version metadata is stale")
+    for marker in ('Visit Online…</a>', 'name_row.addWidget(self.repo_label)',
+                   'name_row.addWidget(self.repo_online_link)',
+                   'self.repo_online_link.setOpenExternalLinks(False)',
+                   'self.repo_online_link.linkActivated.connect(self.open_repository_online)',
+                   'self._set_repository_online_link(select_remote_web_url(remotes))',
+                   'url = select_remote_web_url(repo.remotes()) if repo is not None else None',
+                   'self._set_repository_online_link(None)'):
+        if marker not in app_text:
+            fail(f"0.2.2 repository web-link contract missing: {marker}")
     if ('QApplication.instance().installEventFilter' in app_text
             or 'class RepositoryShortcutFilter(QObject):' not in app_text
             or 'if not isinstance(event, QKeyEvent):' not in app_text
             or 'view.installEventFilter(self._repository_shortcut_filter)' not in app_text):
-        fail("0.2.0 repository shortcut filter must be local and type checked")
+        fail("0.2.2 repository shortcut filter must be local and type checked")
     about_body = app_text.split('    def show_about(self) -> None:', 1)[1].split('    def show_git_error', 1)[0]
     for marker in ('dialog.setModal(False)', 'dialog.setMinimumWidth(390)', 'layout.setContentsMargins(24, 22, 24, 18)', 'Friendly. Fast. Focused.', 'Built with Python and PyQt6.', '<b>Configuration:</b>'):
         if marker not in about_body:
-            fail(f"0.2.0 Nuxpad About transplant missing: {marker}")
+            fail(f"0.2.2 Nuxpad About transplant missing: {marker}")
     for marker in ('QAction("Close Repository", self)', 'def close_repository(self) -> None:', 'self.close_repository_action'):
         if marker not in app_text:
-            fail(f"0.2.0 Close Repository contract missing: {marker}")
+            fail(f"0.2.2 Close Repository contract missing: {marker}")
     close_body = app_text.split('    def close_repository(self) -> None:', 1)[1].split('    def refresh_repository(self) -> None:', 1)[0]
     for forbidden in ('shutil.rmtree', '.unlink(', 'os.remove(', 'git reset', 'git clean'):
         if forbidden in close_body:
@@ -415,10 +424,10 @@ def main() -> int:
     # Preserve the accepted Remote Authentication layout and single-row Branches corrective.
     for forbidden in ('primary_row = QHBoxLayout()', 'manage_row = QHBoxLayout()', 'self.details_button = QPushButton("Details ▸", self)', 'self.details_widget.setVisible(False)'):
         if forbidden in app_text:
-            fail(f"0.2.0 corrective UI reversion failed: {forbidden}")
+            fail(f"0.2.2 corrective UI reversion failed: {forbidden}")
     for required in ('row = QHBoxLayout()', 'QPushButton("Check Status", self)', 'QPushButton("GitHub CLI Information", self)'):
         if required not in app_text:
-            fail(f"0.2.0 restored UI contract missing: {required}")
+            fail(f"0.2.2 restored UI contract missing: {required}")
 
     desktop=(PROGRAM/"packaging/appimage/gitten.desktop").read_text(encoding="utf-8")
     for marker in ("Name=gitten", "Exec=gitten %f", "Icon=gitten", "StartupWMClass=gitten", f"X-AppImage-Version={EXPECTED_VERSION}"):
@@ -443,6 +452,15 @@ def main() -> int:
     if 'def theme_paths(self)' not in runtime or 'self.resource_root / "styles"' not in runtime:
         fail("runtime-independent application-owned theme paths missing")
 
+    for marker in (
+        "self._shutting_down = False",
+        "def _prepare_shutdown(self) -> bool:",
+        "self.thread_pool.waitForDone(5000)",
+        "QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)",
+    ):
+        if marker not in app_text:
+            fail(f"0.2.3 orderly Qt shutdown contract missing: {marker}")
+
     builder=(PROGRAM/"packaging/fedora/build-appimage.sh").read_text(encoding="utf-8")
     for forbidden in ("sudo ", "dnf install", "pkexec", "su -c"):
         if forbidden in builder: fail(f"privileged build command found: {forbidden.strip()}")
@@ -452,7 +470,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.2.0 release checks: PASS")
+    print("gitten 0.2.3 release checks: PASS")
     return 0
 
 if __name__ == "__main__":

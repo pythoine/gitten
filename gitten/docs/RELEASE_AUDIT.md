@@ -1,3 +1,29 @@
+# gitten 0.2.3 — orderly shutdown audit
+
+Direct parent SHA-256: `dd1c11344b9f1e30501d0bf9cb8addc314dd8b20bc872571df931fa6b499b20e`.
+
+The supplied Fedora 44 coredump identifies a SIGSEGV in SIP/PyQt6 while `QApplication` is releasing wrappers after the main event loop has returned. The exact offending wrapper is not identified. This correction explicitly quiesces gitten-owned timers, watcher callbacks and read workers while their receivers remain valid, then deletes the main window and its child object tree before releasing `QApplication`.
+
+If a read worker cannot drain within five seconds, shutdown is refused without deleting the live Qt object tree. Existing local-mutation and network-operation close guards remain in force. No Git command semantics, action mapping, menus, themes or artwork are changed. Native Fedora 44 / KDE Wayland reproduction is still required to prove closure of the reported environment-specific crash.
+
+---
+
+# gitten 0.2.2 — Commit Message audit
+
+Direct parent SHA-256: `edc3f729b0b3ffe016c1083000789fb5e022e00e9350291ceaeeb54d562d41ad`.
+
+The new submenu uses the existing separator. The default is stored globally in gitten preferences, and the commit field remains editable. An existing in-progress message is preserved when changing the default. Cancelling the custom dialog restores the previous selection. The opening README Publisher line was removed, and the footer credit is retained.
+
+---
+
+# gitten 0.2.1 — scoped Visit Online audit
+
+Direct parent SHA-256: `ea3c0c8e712d7c81d002659086119151705f926bdf7d3bef0306d8e87ecec9b3`.
+
+The main-window repository identity row now includes the local hyperlink signal, repository state reuses its existing local remote list, and session reset clears the link. On activation, the current repository configuration is re-read before QDesktopServices is invoked. A pure remote-web helper and tests were added separately; Git backend, authentication, registry, networking, configuration, prior dialogs and all theme resources are unchanged. No remote validation network request is made.
+
+---
+
 # gitten 0.2.0 — Help menu parity audit
 
 Direct parent SHA-256: `0e01b84faf98a0232f278224dc254fe188a405cde54d0d889ed2a14167484709`.

@@ -1,3 +1,34 @@
+# gitten 0.2.3 — Orderly Qt shutdown
+
+- Stop repository-monitor timers and suppress new background work before accepting application close.
+- Drain read-only Git workers while their Qt signal receivers are still alive; if a read does not finish within five seconds, retain the live window and ask the user to retry closing.
+- Explicitly process deferred deletion of the main window and its Qt children before releasing `QApplication`.
+- Add regression coverage for successful and deferred shutdown paths. Git operations, shortcuts and interface layout are unchanged.
+
+---
+
+# gitten 0.2.2 — Default commit message
+
+- Add Changes → Commit Message immediately before Commit Staged, after the existing separator.
+- Ask every time preserves the existing workflow. Custom… saves an editable default message in preferences.
+- Restore the default after a successful commit and on repository session reset. Preserve an in-progress message when changing the default.
+- Remove the redundant Publisher line from the opening README section.
+
+---
+
+# gitten 0.2.1 — Visit Online repository link
+
+Direct parent: gitten 0.2.0 source.
+
+- Add a small middle dot and **Visit Online…** link immediately after the active repository name.
+- Derive the browser destination from the current repository's configured remotes. Prefer origin (fetch URL, or push URL if fetch has no browser mapping), otherwise use a single unambiguous online destination.
+- Support HTTP(S) Git clone URLs and SSH/Git routes for GitHub, GitLab, Bitbucket and Codeberg; strip clone suffixes, embedded user information, query strings and fragments. Local-only or unsupported/ambiguous configurations have no link.
+- Reuse existing repository-state refreshes and clear the link on session reset; re-read the active repository's remotes on click before requesting desktop browser opening. External configuration-only edits are reflected on Refresh or the next state update.
+
+No network probes, Git mutations, authentication changes, theme edits or unrelated UI changes.
+
+---
+
 # gitten 0.2.0 — Help menu parity
 
 Direct parent: gitten 0.1.9 source.
