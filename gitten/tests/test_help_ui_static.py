@@ -15,7 +15,7 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_plain_numeric_version_identity(self) -> None:
         init_text = INIT.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "0.2.4"', init_text)
+        self.assertIn('APP_VERSION = "0.2.5"', init_text)
         self.assertNotIn("RELEASE_LABEL", init_text)
         self.assertNotIn("RELEASE_LABEL", self.text)
 
@@ -126,6 +126,8 @@ class HelpUiStaticTests(unittest.TestCase):
             '["Name", "Fetch URL", "Push URL"]',
             'self.git_process.setArguments(["clone", repository, str(destination)])',
             'env.insert("GIT_TERMINAL_PROMPT", "0")',
+            'self.name_edit.setText(remote.name if remote else "")',
+            'self.url_edit.setText(remote.fetch_url if remote else "https://github.com/")',
             'Use File → Clone Repository… to create and open a local copy.',
             'Use Repository → Remotes… to inspect or configure remotes.',
         ):
@@ -266,9 +268,7 @@ class HelpUiStaticTests(unittest.TestCase):
         for marker in (
             'self.exit_action = QAction("Exit", self)',
             'self.manage_repositories_action.setShortcut(QKeySequence("Ctrl+R"))',
-            'self.repository_action_group = QActionGroup(self)',
-            'self.repository_action_group.setExclusive(True)',
-            'self.repository_action_group.addAction(action)',
+            'file_menu.addAction(self.manage_repositories_action)',
             'brand_layout.addWidget(self.brand_logo)',
         ):
             self.assertIn(marker, self.text)
@@ -281,18 +281,38 @@ class HelpUiStaticTests(unittest.TestCase):
             'self.repository_registry = RepositoryRegistry()',
             'class RepositoriesDialog(QDialog)',
             'QAction("Manage Repositories…", self)',
-            'self.repositories_menu = file_menu.addMenu("Repositories")',
             'self.recent_menu = file_menu.addMenu("Recent Repositories")',
+            'file_menu.addAction(self.manage_repositories_action)',
             'QPushButton("Register Repository…", self)',
-            'QPushButton("Rename Label…", self)',
-            'QPushButton("Relink Folder…", self)',
-            'QPushButton("Remove from gitten", self)',
+            'QPushButton("Manage Repository", self)',
+            'self.manage_menu.addAction("Rename Label…")',
+            'self.manage_menu.addAction("Relink Folder…")',
+            'self.manage_menu.addAction("Remove from gitten")',
+            'actions.addWidget(self.buttons)',
             'self.search_edit.setPlaceholderText("Search repositories…")',
             'query not in f"{repository.name}\\n{repository.folder}".casefold()',
             '"The repository folder, Git history, and files will not be deleted."',
             '"repositories": self.repository_registry.serialise()',
         ):
             self.assertIn(marker, self.text)
+        self.assertNotIn('self.repositories_menu =', self.text)
+        self.assertNotIn('self.repository_action_group =', self.text)
+
+    def test_025_actionable_pull_and_single_row_dialogs(self) -> None:
+        for marker in (
+            'self.pull_action.triggered.connect(self.pull_repository)',
+            'def pull_repository(self) -> None:',
+            'prompt.addButton("Open Branches…", QMessageBox.ButtonRole.AcceptRole)',
+            'self.show_branches()',
+            'row.addWidget(buttons)\n        layout.addLayout(row)',
+        ):
+            self.assertIn(marker, self.text)
+        remotes = self.text.split('class RemotesDialog(QDialog):', 1)[1].split(
+            '    def selected_remote', 1)[0]
+        self.assertNotIn('layout.addWidget(buttons)', remotes)
+        manager = self.text.split('class RepositoriesDialog(QDialog):', 1)[1].split(
+            '    def _project_text', 1)[0]
+        self.assertNotIn('root.addWidget(self.buttons)', manager)
 
     def test_nuxpad_help_dialog_conventions(self) -> None:
         shortcuts = self.text.split('    def show_shortcuts(self) -> None:', 1)[1].split('    def show_terminology(self) -> None:', 1)[0]

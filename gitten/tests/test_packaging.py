@@ -21,7 +21,7 @@ class PackagingTests(unittest.TestCase):
         data = json.loads((ROOT / "suite-pythoine-component.json").read_text(encoding="utf-8"))
         self.assertEqual(data["id"], "gitten")
         self.assertEqual(data["name"], "gitten")
-        self.assertEqual(data["version"], "0.2.4")
+        self.assertEqual(data["version"], "0.2.5")
         self.assertEqual(data["publisher_id"], "brunonlinespace")
         self.assertEqual(data["component_kind"], "extension")
         self.assertEqual(data["portable_command"], ["main.py"])
@@ -38,11 +38,11 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("%F", text)
         self.assertIn("Icon=gitten", text)
         self.assertIn("StartupWMClass=gitten", text)
-        self.assertIn("X-AppImage-Version=0.2.4", text)
+        self.assertIn("X-AppImage-Version=0.2.5", text)
         meta = (PROGRAM / "packaging/appimage/io.github.brunonlinespace.gitten.metainfo.xml").read_text(encoding="utf-8")
         self.assertIn("<id>io.github.brunonlinespace.gitten</id>", meta)
         self.assertIn("<name>gitten</name>", meta)
-        self.assertIn('<release version="0.2.4"', meta)
+        self.assertIn('<release version="0.2.5"', meta)
 
     def test_required_launchers_are_executable(self) -> None:
         for path in (ROOT / "main.py", PROGRAM / "tools/release_check.py", PROGRAM / "packaging/fedora/build-appimage.sh", PROGRAM / "packaging/fedora/test-appimage.sh", PROGRAM / "packaging/appimage/AppRun", PROGRAM / "portable/run-gitten.sh"):
@@ -54,7 +54,7 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('(str(source_root / "README.md"), ".")', spec)
         self.assertIn('"$SOURCE_ROOT/README.md" "$APPDIR/usr/share/doc/gitten/README.md"', builder)
         self.assertIn('python -m pip install -r "$PROGRAM_ROOT/requirements.txt"', builder)
-        self.assertIn('APP_VERSION="0.2.4"', builder)
+        self.assertIn('APP_VERSION="0.2.5"', builder)
 
     def test_builder_is_non_privileged(self) -> None:
         text = (PROGRAM / "packaging/fedora/build-appimage.sh").read_text(encoding="utf-8")

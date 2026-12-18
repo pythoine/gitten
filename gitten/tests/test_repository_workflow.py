@@ -153,21 +153,6 @@ class RepositoryWorkflowTests(unittest.TestCase):
             box.question.assert_called_once()
             self.assertFalse((root / ".git").exists())
 
-    def test_failed_repository_radio_selection_restored_to_active(self):
-        current = Mock()
-        current.data.return_value = "active"
-        failed = Mock()
-        failed.data.return_value = "failed"
-        state = SimpleNamespace(_open_registered_repository=Mock(),
-                                repository_registry=SimpleNamespace(active_repository_id="active"),
-                                repository_action_group=Mock())
-        state.repository_action_group.actions.return_value = [current, failed]
-        select = source_method("GittenWindow", "_select_registered_repository")
-        select(state, "failed")
-        state._open_registered_repository.assert_called_once_with("failed")
-        current.setChecked.assert_called_once_with(True)
-        failed.setChecked.assert_called_once_with(False)
-
     def test_open_activates_register_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as temp:
             first = GitRepository.init(Path(temp) / "alpha")
@@ -485,6 +470,36 @@ class RepositoryWorkflowTests(unittest.TestCase):
         show(state)
         diagram.git_labels["Git Version"].setText.assert_called_once_with("git version 2.51.0")
 
+    def test_pull_without_upstream_routes_to_branches(self):
+        prompt = Mock()
+        open_branches = object()
+        prompt.addButton.side_effect = [open_branches, None]
+        prompt.clickedButton.return_value = open_branches
+        message_box = Mock(return_value=prompt)
+        message_box.Icon.Information = object()
+        message_box.ButtonRole.AcceptRole = object()
+        message_box.StandardButton.Cancel = object()
+        repo = Mock()
+        repo.branch.return_value = "main"
+        repo.branches.return_value = ["main"]
+        repo.branch_upstream.return_value = None
+        state = SimpleNamespace(repository=repo, show_git_error=Mock(),
+                                show_branches=Mock(), run_network_git=Mock())
+        pull = source_method("GittenWindow", "pull_repository", GitError=GitError,
+                             QMessageBox=message_box, app_dialog_title=str)
+        pull(state)
+        state.show_branches.assert_called_once_with()
+        state.run_network_git.assert_not_called()
+        prompt.setText.assert_called_once_with(
+            'The current branch “main” does not have an upstream branch.'
+        )
+
+        repo.branch_upstream.return_value = "origin/main"
+        state.show_branches.reset_mock()
+        pull(state)
+        state.show_branches.assert_not_called()
+        state.run_network_git.assert_called_once_with("Pull", ["pull", "--ff-only"])
+
     def test_documentation_open_and_failure_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             readme = Path(tmp) / "README.md"
@@ -542,7 +557,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 continue
             calls.append(ast.unparse(call.args[0]) if call.args else "separator")
         self.assertEqual(calls, ["self.init_action", "separator", "self.open_action", "self.clone_action",
-                                 "self.close_repository_action", "separator", "'Recent Repositories'", "'Repositories'",
+                                 "self.close_repository_action", "separator", "'Recent Repositories'", "self.manage_repositories_action",
                                  "separator", "self.open_folder_action", "self.refresh_action", "separator", "self.exit_action"])
 
 

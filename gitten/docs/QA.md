@@ -1,3 +1,14 @@
+# gitten 0.2.5 — Repository management and remote workflow QA
+
+- Verify File contains Recent Repositories followed immediately by Manage Repositories…, with no Repositories submenu or registered-repository radio entries.
+- Verify Ctrl+Up/Down still walks the registry in registration order, including no-active and end-boundary behaviour, and remains in Keyboard Shortcuts under File.
+- Verify Add Remote begins with blank Name and editable `https://github.com/`; Edit Remote retains the selected remote's exact name and URL.
+- Verify Pull with no upstream offers Open Branches… and does not launch Pull; selecting it opens the existing Branches dialog. A tracked local branch still runs `pull --ff-only` unchanged.
+- Verify Remotes has one button row with Close at far right.
+- Verify Manage Repositories has Register Repository… and Manage Repository at left, Open Repository and Close at far right; verify the dropdown's enablement matches the former individual controls.
+
+---
+
 # gitten 0.2.4 — Repository access and presentation QA
 
 - At multiple window heights, verify the start-page identity/actions remain top-aligned and both repository lists expand equally through the remaining vertical space.

@@ -64,10 +64,9 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertEqual(dialog.repository_list.count(), 0)
         dialog.search_edit.setText("alpha")
         self.assertEqual(dialog.repository_list.count(), 1)
-        dialog.reject()
-        menu = self.window.repositories_menu
-        registered = next(action for action in menu.actions() if action.text() == "My Alpha")
-        registered.trigger()
+        dialog.repository_list.setCurrentRow(0)
+        dialog._accept_selected()
+        self.window._open_registered_repository(dialog.selected_repository_id)
         self.drain()
         self.assertEqual(self.window.repository.root, self.a.root)
         self.assertTrue(self.window.repository_registry.active_repository_id)
@@ -103,7 +102,7 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         file_menu = self.window.menuBar().actions()[0].menu()
         self.assertEqual([a.text() if not a.isSeparator() else "|" for a in file_menu.actions()],
                          ["Initialise Repository…", "|", "Open Repository…", "Clone Repository…",
-                          "Close Repository", "|", "Recent Repositories", "Repositories", "|",
+                          "Close Repository", "|", "Recent Repositories", "Manage Repositories…", "|",
                           "Open Repository Folder", "Refresh", "|", "Exit"])
         toolbar = self.window.findChild(QToolBar)
         push = toolbar.widgetForAction(self.window.push_action)
@@ -166,24 +165,46 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertTrue(link.isHidden())
         self.assertEqual(link.toolTip(), "")
 
-    def test_repository_menu_radio_actions_and_shortcut(self):
+    def test_registry_navigation_and_manage_shortcut_without_submenu(self):
         from PyQt6.QtGui import QKeySequence
         self.window.open_repository(self.a.root)
         self.drain()
         self.window.open_repository(self.b.root)
         self.drain()
-        group = self.window.repository_action_group
-        self.assertTrue(group.isExclusive())
-        self.assertEqual(len(group.actions()), 2)
-        self.assertEqual(group.checkedAction().text(), "Beta")
-        alpha = next(action for action in group.actions() if action.text() == "Alpha")
-        alpha.trigger()
+        self.assertFalse(hasattr(self.window, "repositories_menu"))
+        self.assertFalse(hasattr(self.window, "repository_action_group"))
+        self.window.previous_repository_action.trigger()
         self.drain()
-        self.assertEqual(group.checkedAction().text(), "Alpha")
-        self.assertEqual(sum(action.isChecked() for action in group.actions()), 1)
+        self.assertEqual(self.window.repository.root, self.a.root)
+        self.window.next_repository_action.trigger()
+        self.drain()
+        self.assertEqual(self.window.repository.root, self.b.root)
         self.assertEqual(self.window.manage_repositories_action.shortcut(), QKeySequence("Ctrl+R"))
-        self.window.close_repository()
-        self.assertIsNone(group.checkedAction())
+
+    def test_remote_and_repository_dialogs_use_single_button_rows(self):
+        from PyQt6.QtWidgets import QDialogButtonBox
+        from gitten.app import RemoteEditDialog, RepositoriesDialog
+        add_remote = RemoteEditDialog(self.window)
+        self.assertEqual(add_remote.name_edit.text(), "")
+        self.assertEqual(add_remote.url_edit.text(), "https://github.com/")
+        add_remote.reject()
+
+        manager = RepositoriesDialog(self.window.repository_registry, self.window)
+        manager_row = manager.layout().itemAt(manager.layout().count() - 1).layout()
+        self.assertIsInstance(manager_row.itemAt(manager_row.count() - 1).widget(), QDialogButtonBox)
+        self.assertEqual(manager.manage_button.text(), "Manage Repository")
+        self.assertEqual([action.text() for action in manager.manage_menu.actions()],
+                         ["Rename Label…", "Relink Folder…", "Remove from gitten"])
+        manager.reject()
+
+        self.window.open_repository(self.a.root)
+        self.drain()
+        self.window.show_remotes()
+        remotes = self.window.remotes_dialog
+        self.assertEqual(remotes.layout().count(), 2)
+        remote_row = remotes.layout().itemAt(1).layout()
+        self.assertIsInstance(remote_row.itemAt(remote_row.count() - 1).widget(), QDialogButtonBox)
+        remotes.close()
 
     def test_register_plain_folder_initialise_yes_and_no(self):
         from PyQt6.QtWidgets import QMessageBox

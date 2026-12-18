@@ -1,3 +1,15 @@
+# gitten 0.2.5 — scoped repository and remote workflow audit
+
+Direct parent SHA-256: `ea4abe5aa592530c13ffca062476814c257576693b59b46c4974b9b19476c02c`.
+
+The removed File submenu was a presentation projection of `RepositoryRegistry`; Ctrl+Up/Down already reads that registry directly and continues to do so. Registry persistence, order and start-page inventory remain unchanged.
+
+Pull adds only an upstream preflight and an Open Branches… route. Tracked pulls retain the exact existing `pull --ff-only` invocation. Add Remote changes only its initial editable field values. The Remotes and Manage Repositories changes recompose existing controls onto single rows and, in the latter, move the existing three management callbacks into a dropdown with their original selection guards.
+
+Git backend, authentication, repository data, shutdown, shortcuts, themes and artwork remain unchanged.
+
+---
+
 # gitten 0.2.4 — scoped repository presentation audit
 
 Direct parent SHA-256: `bc1423e3ddc15a4f5c20990eca67c2fe953b531b98040678deacf61f23aa7681`.

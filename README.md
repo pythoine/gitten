@@ -14,7 +14,7 @@
 
 gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-Current release: **0.2.4**
+Current release: **0.2.5**
 
 Repository: <https://github.com/pythoine/gitten>
 
@@ -73,7 +73,7 @@ File provides:
 - **Refresh**
 - **Exit**
 
-Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository. If Open Repository or Register Repository selects a plain, uninitialised folder, gitten displays the Git diagnostic and offers to initialise it; nothing is initialised unless you confirm. The Repositories menu uses mutually exclusive radio entries for the active repository. **Recent Repositories** is an automatic history of repositories you opened. **Repositories** is a separate persistent register. Opening, cloning or initialising a repository automatically registers it; use **Repositories → Manage Repositories… → Register Repository…** to register a folder without opening it. The manager saves each change immediately, and can also rename its display label, relink a moved folder, remove only the registration, or open a registered repository. Removing a registration never deletes the repository folder, Git history, or files. **Close Repository** closes only the current gitten session and returns to the start screen; it does not delete, move, or alter the repository.
+Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository. If Open Repository or Register Repository selects a plain, uninitialised folder, gitten displays the Git diagnostic and offers to initialise it; nothing is initialised unless you confirm. **Recent Repositories** is an automatic history of repositories you opened. **Repositories** is a separate persistent register. Opening, cloning or initialising a repository automatically registers it; use **File → Manage Repositories… → Register Repository…** to register a folder without opening it. The manager saves each change immediately, and can also rename its display label, relink a moved folder, remove only the registration, or open a registered repository. Ctrl+Up and Ctrl+Down navigate the persistent register directly. Removing a registration never deletes the repository folder, Git history, or files. **Close Repository** closes only the current gitten session and returns to the start screen; it does not delete, move, or alter the repository.
 
 ### Repository
 

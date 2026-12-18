@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.2.4."""
+"""Static source-release checks for gitten 0.2.5."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.2.4"
+EXPECTED_VERSION = "0.2.5"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -200,6 +200,8 @@ def main() -> int:
         '["Name", "Fetch URL", "Push URL"]',
         'self.git_process.setArguments(["clone", repository, str(destination)])',
         'env.insert("GIT_TERMINAL_PROMPT", "0")',
+        'self.name_edit.setText(remote.name if remote else "")',
+        'self.url_edit.setText(remote.fetch_url if remote else "https://github.com/")',
         'class PublishBranchDialog(QDialog)',
         'class NewBranchDialog(QDialog)',
         '["Branch", "Upstream", "Status"]',
@@ -316,12 +318,14 @@ def main() -> int:
     for marker in (
         'class RepositoriesDialog(QDialog)',
         'QAction("Manage Repositories…", self)',
-        'self.repositories_menu = file_menu.addMenu("Repositories")',
         'self.recent_menu = file_menu.addMenu("Recent Repositories")',
+        'file_menu.addAction(self.manage_repositories_action)',
         'QPushButton("Register Repository…", self)',
-        'QPushButton("Rename Label…", self)',
-        'QPushButton("Relink Folder…", self)',
-        'QPushButton("Remove from gitten", self)',
+        'QPushButton("Manage Repository", self)',
+        'self.manage_menu.addAction("Rename Label…")',
+        'self.manage_menu.addAction("Relink Folder…")',
+        'self.manage_menu.addAction("Remove from gitten")',
+        'actions.addWidget(self.buttons)',
         'self.search_edit.setPlaceholderText("Search repositories…")',
         'query not in f"{repository.name}\\n{repository.folder}".casefold()',
         '"repositories": self.repository_registry.serialise()',
@@ -329,10 +333,8 @@ def main() -> int:
         if marker not in app_text:
             fail(f"0.2.2 registered-Repositories contract missing: {marker}")
     for marker in (
-        'self.repository_action_group = QActionGroup(self)',
-        'self.repository_action_group.setExclusive(True)',
-        'self.repository_action_group.addAction(action)',
         'self.manage_repositories_action.setShortcut(QKeySequence("Ctrl+R"))',
+        'records = self.repository_registry.repositories',
         'self.exit_action = QAction("Exit", self)',
         'file_menu.addAction(self.refresh_action)\n        file_menu.addSeparator()\n        file_menu.addAction(self.exit_action)',
         'def resolve_repository(',
@@ -340,6 +342,9 @@ def main() -> int:
     ):
         if marker not in app_text:
             fail(f"0.2.2 repository corrective contract missing: {marker}")
+    for forbidden in ('self.repositories_menu =', 'self.repository_action_group ='):
+        if forbidden in app_text:
+            fail(f"0.2.5 removed Repositories submenu contract remains: {forbidden}")
     for forbidden in ('Ctrl+Alt+O', 'brand_name = QLabel("gitten", brand_widget)'):
         if forbidden in app_text:
             fail(f"0.2.2 superseded presentation remains: {forbidden}")
@@ -382,6 +387,20 @@ def main() -> int:
             fail(f"0.2.4 shortcut remap missing: {marker}")
     if 'self.fetch_action.setShortcut(QKeySequence("Ctrl+Shift+F"))' in app_text:
         fail("0.2.4 superseded Fetch shortcut remains")
+    for marker in ('self.pull_action.triggered.connect(self.pull_repository)',
+                   'def pull_repository(self) -> None:',
+                   'prompt.addButton("Open Branches…", QMessageBox.ButtonRole.AcceptRole)',
+                   'self.show_branches()'):
+        if marker not in app_text:
+            fail(f"0.2.5 actionable Pull contract missing: {marker}")
+    remotes_constructor = app_text.split('class RemotesDialog(QDialog):', 1)[1].split(
+        '    def selected_remote', 1)[0]
+    if 'row.addWidget(buttons)' not in remotes_constructor or 'layout.addWidget(buttons)' in remotes_constructor:
+        fail("0.2.5 Remotes Close button is not on the action row")
+    manager_constructor = app_text.split('class RepositoriesDialog(QDialog):', 1)[1].split(
+        '    def _project_text', 1)[0]
+    if 'actions.addWidget(self.buttons)' not in manager_constructor or 'root.addWidget(self.buttons)' in manager_constructor:
+        fail("0.2.5 Manage Repositories Open/Close buttons are not on the action row")
     if ('git_version_action' in app_text or 'def show_git_version(' in app_text
             or app_text.count('QKeySequence("Ctrl+Shift+O")') != 1
             or app_text.count('QKeySequence("Ctrl+Shift+D")') != 1):
@@ -492,7 +511,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.2.4 release checks: PASS")
+    print("gitten 0.2.5 release checks: PASS")
     return 0
 
 if __name__ == "__main__":

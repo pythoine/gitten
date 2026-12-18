@@ -760,10 +760,10 @@ class RemoteEditDialog(QDialog):
         self.setMinimumWidth(560)
         layout = QFormLayout(self)
         self.name_edit = QLineEdit(self)
-        self.name_edit.setText(remote.name if remote else "origin")
+        self.name_edit.setText(remote.name if remote else "")
         self.name_edit.setReadOnly(editing)
         self.url_edit = QLineEdit(self)
-        self.url_edit.setText(remote.fetch_url if remote else "")
+        self.url_edit.setText(remote.fetch_url if remote else "https://github.com/")
         layout.addRow("Name:", self.name_edit)
         layout.addRow("URL:", self.url_edit)
         buttons = QDialogButtonBox(
@@ -813,11 +813,10 @@ class RemotesDialog(QDialog):
         row.addWidget(self.edit_button)
         row.addWidget(self.remove_button)
         row.addStretch(1)
-        layout.addLayout(row)
-
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         buttons.rejected.connect(self.close)
-        layout.addWidget(buttons)
+        row.addWidget(buttons)
+        layout.addLayout(row)
         self.reload()
 
     def selected_remote(self) -> Remote | None:
@@ -1434,18 +1433,20 @@ class RepositoriesDialog(QDialog):
 
         actions = QHBoxLayout()
         self.add_button = QPushButton("Register Repository…", self)
-        self.rename_button = QPushButton("Rename Label…", self)
-        self.relink_button = QPushButton("Relink Folder…", self)
-        self.remove_button = QPushButton("Remove from gitten", self)
-        for button in (self.add_button, self.rename_button, self.relink_button, self.remove_button):
-            actions.addWidget(button)
+        self.manage_button = QPushButton("Manage Repository", self)
+        self.manage_menu = QMenu(self.manage_button)
+        self.rename_action = self.manage_menu.addAction("Rename Label…")
+        self.relink_action = self.manage_menu.addAction("Relink Folder…")
+        self.remove_action = self.manage_menu.addAction("Remove from gitten")
+        self.manage_button.setMenu(self.manage_menu)
+        actions.addWidget(self.add_button)
+        actions.addWidget(self.manage_button)
         actions.addStretch(1)
-        root.addLayout(actions)
 
         self.add_button.clicked.connect(self._add_folder)
-        self.rename_button.clicked.connect(self._rename_selected)
-        self.relink_button.clicked.connect(self._relink_selected)
-        self.remove_button.clicked.connect(self._remove_selected)
+        self.rename_action.triggered.connect(self._rename_selected)
+        self.relink_action.triggered.connect(self._relink_selected)
+        self.remove_action.triggered.connect(self._remove_selected)
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Open | QDialogButtonBox.StandardButton.Close,
@@ -1456,7 +1457,8 @@ class RepositoriesDialog(QDialog):
             open_button.setText("Open Repository")
         self.buttons.accepted.connect(self._accept_selected)
         self.buttons.rejected.connect(self.reject)
-        root.addWidget(self.buttons)
+        actions.addWidget(self.buttons)
+        root.addLayout(actions)
         self._populate(self.registry.active_repository_id)
 
     def _project_text(self, repository: RepositoryRecord) -> str:
@@ -1495,9 +1497,10 @@ class RepositoriesDialog(QDialog):
         repository = self._selected_repository()
         selected = repository is not None
         active = selected and repository.repository_id == self.registry.active_repository_id
-        self.rename_button.setEnabled(selected)
-        self.relink_button.setEnabled(selected and not active)
-        self.remove_button.setEnabled(selected and not active)
+        self.manage_button.setEnabled(selected)
+        self.rename_action.setEnabled(selected)
+        self.relink_action.setEnabled(selected and not active)
+        self.remove_action.setEnabled(selected and not active)
         open_button = self.buttons.button(QDialogButtonBox.StandardButton.Open)
         if open_button is not None:
             open_button.setEnabled(selected and repository.folder.is_dir())
@@ -1835,8 +1838,6 @@ class GittenWindow(QMainWindow):
         self._rebuild_recent_menu()
         if hasattr(self, "start_recent"):
             self._rebuild_start_recent()
-        if hasattr(self, "repositories_menu"):
-            self._rebuild_repositories_menu()
         if hasattr(self, "start_repositories"):
             self._rebuild_start_repositories()
         self._save_preferences()
@@ -2159,7 +2160,7 @@ class GittenWindow(QMainWindow):
         self.fetch_action.triggered.connect(lambda: self.run_network_git("Fetch", ["fetch", "--prune"]))
         self.pull_action = QAction("Pull", self)
         self.pull_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
-        self.pull_action.triggered.connect(lambda: self.run_network_git("Pull", ["pull", "--ff-only"]))
+        self.pull_action.triggered.connect(self.pull_repository)
         self.push_action = QAction("Push", self)
         self.push_action.setShortcut(QKeySequence("Ctrl+P"))
         self.push_action.triggered.connect(self.push_repository)
@@ -2256,11 +2257,7 @@ class GittenWindow(QMainWindow):
         file_menu.addSeparator()
         self.recent_menu = file_menu.addMenu("Recent Repositories")
         self._rebuild_recent_menu()
-        self.repositories_menu = file_menu.addMenu("Repositories")
-        self.repository_action_group = QActionGroup(self)
-        self.repository_action_group.setExclusive(True)
-        self.repositories_menu.aboutToShow.connect(self._rebuild_repositories_menu)
-        self._rebuild_repositories_menu()
+        file_menu.addAction(self.manage_repositories_action)
         file_menu.addSeparator()
         file_menu.addAction(self.open_folder_action)
         file_menu.addAction(self.refresh_action)
@@ -2383,37 +2380,6 @@ class GittenWindow(QMainWindow):
         self._rebuild_start_recent()
         self._save_preferences()
 
-    def _rebuild_repositories_menu(self) -> None:
-        if not hasattr(self, "repositories_menu"):
-            return
-        for action in self.repository_action_group.actions():
-            self.repository_action_group.removeAction(action)
-            self.repositories_menu.removeAction(action)
-            action.deleteLater()
-        self.repositories_menu.clear()
-        self.repositories_menu.addAction(self.manage_repositories_action)
-        self.repositories_menu.addSeparator()
-        repositories = self.repository_registry.repositories
-        if not repositories:
-            empty = self.repositories_menu.addAction("No registered repositories")
-            empty.setEnabled(False)
-        else:
-            active_id = self.repository_registry.active_repository_id
-            for repository in repositories:
-                action = self.repositories_menu.addAction(repository.name)
-                action.setCheckable(True)
-                self.repository_action_group.addAction(action)
-                action.setData(repository.repository_id)
-                action.setChecked(repository.repository_id == active_id)
-                action.setToolTip(str(repository.folder))
-                action.setStatusTip(str(repository.folder))
-                action.triggered.connect(
-                    lambda _checked=False, repository_id=repository.repository_id:
-                    self._select_registered_repository(repository_id)
-                )
-        self._rebuild_start_repositories()
-        self._update_repository_navigation_actions()
-
     def _update_repository_navigation_actions(self) -> None:
         enabled = bool(self.repository_registry.repositories) and not self._git_busy()
         self.previous_repository_action.setEnabled(enabled)
@@ -2434,16 +2400,6 @@ class GittenWindow(QMainWindow):
             target = current + direction
         if 0 <= target < len(records):
             self._open_registered_repository(records[target].repository_id)
-
-    def _select_registered_repository(self, repository_id: str) -> None:
-        try:
-            self._open_registered_repository(repository_id)
-        finally:
-            # Qt checks the clicked radio action before opening. If opening
-            # failed, return the selection to the actual active repository.
-            active_id = self.repository_registry.active_repository_id
-            for action in self.repository_action_group.actions():
-                action.setChecked(action.data() == active_id)
 
     def _rebuild_start_repositories(self) -> None:
         if not hasattr(self, "start_repositories"):
@@ -2497,7 +2453,8 @@ class GittenWindow(QMainWindow):
             self._save_preferences()
         except OSError as exc:
             self.show_git_error(exc)
-        self._rebuild_repositories_menu()
+        self._rebuild_start_repositories()
+        self._update_repository_navigation_actions()
 
     def show_repositories(self) -> None:
         dialog = RepositoriesDialog(self.repository_registry, self)
@@ -2644,7 +2601,8 @@ class GittenWindow(QMainWindow):
         if self.repository is None or self._git_busy():
             return
         self._reset_repository_session()
-        self._rebuild_repositories_menu()
+        self._rebuild_start_repositories()
+        self._update_repository_navigation_actions()
         self._update_repository_state()
         self._save_preferences()
 
@@ -2860,8 +2818,6 @@ class GittenWindow(QMainWindow):
         self.init_action.setEnabled(not busy)
         if hasattr(self, "recent_menu"):
             self.recent_menu.setEnabled(not busy)
-        if hasattr(self, "repositories_menu"):
-            self.repositories_menu.setEnabled(not busy)
         self.manage_repositories_action.setEnabled(not busy)
         self._update_repository_navigation_actions()
         for action in (self.close_repository_action, self.refresh_action, self.open_folder_action, self.branches_action, self.identity_action, self.authentication_action, self.stage_all_action, self.unstage_all_action, self.focus_changes_action, self.focus_diff_action, self.focus_history_action):
@@ -3482,6 +3438,39 @@ class GittenWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.repository.root)))
 
     # ---------- network git ----------
+    def pull_repository(self) -> None:
+        repo = self.repository
+        if repo is None:
+            return
+        try:
+            branch = repo.branch()
+            local_branches = repo.branches()
+            upstream = repo.branch_upstream(branch) if branch in local_branches else None
+        except GitError as exc:
+            self.show_git_error(exc)
+            return
+        if upstream is None:
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle(app_dialog_title("Pull Requires Upstream"))
+            prompt.setIcon(QMessageBox.Icon.Information)
+            if branch in local_branches:
+                prompt.setText(f'The current branch “{branch}” does not have an upstream branch.')
+                prompt.setInformativeText(
+                    "Open Branches to set its upstream branch, then try Pull again."
+                )
+            else:
+                prompt.setText("The current HEAD is not a local branch that can be pulled.")
+                prompt.setInformativeText(
+                    "Open Branches to switch to a local branch, then try Pull again."
+                )
+            open_branches = prompt.addButton("Open Branches…", QMessageBox.ButtonRole.AcceptRole)
+            prompt.addButton(QMessageBox.StandardButton.Cancel)
+            prompt.exec()
+            if prompt.clickedButton() is open_branches:
+                self.show_branches()
+            return
+        self.run_network_git("Pull", ["pull", "--ff-only"])
+
     def push_repository(self) -> None:
         repo = self.repository
         if repo is None:

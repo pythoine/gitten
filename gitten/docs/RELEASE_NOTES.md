@@ -1,3 +1,15 @@
+# gitten 0.2.5 — Repository management and remote workflow adjustments
+
+- Move Manage Repositories… directly into File immediately below Recent Repositories; remove the Repositories submenu and its radio entries. Ctrl+Up/Down continues to navigate the persistent registry directly.
+- Default Add Remote to a blank Name and editable `https://github.com/` URL prefix.
+- Offer Open Branches… when Pull is requested without an upstream, so the user can set or select a suitable branch before retrying.
+- Keep Add, Edit, Remove and Close on one Remotes dialog row.
+- Consolidate Rename Label…, Relink Folder… and Remove from gitten under Manage Repository; keep Register Repository…, Open Repository and Close on one row.
+
+No other menu, Git, shortcut, theme or presentation changes.
+
+---
+
 # gitten 0.2.4 — Repository access and presentation adjustments
 
 - Top-align the start-page logo, text and actions; let the Recent Repositories and Repositories panels consume the remaining vertical height.
