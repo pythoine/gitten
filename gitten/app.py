@@ -19,7 +19,7 @@ from PyQt6.QtCore import (
     QProcessEnvironment, QRunnable, QThreadPool, QTimer, Qt, QUrl, pyqtSignal, pyqtSlot,
 )
 from PyQt6.QtGui import (
-    QAction, QActionGroup, QColor, QDesktopServices, QFontDatabase, QIcon, QKeyEvent, QKeySequence, QPixmap,
+    QAction, QActionGroup, QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QKeyEvent, QKeySequence, QPixmap,
     QSyntaxHighlighter, QTextCharFormat,
 )
 from PyQt6.QtWidgets import (
@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFontDialog,
     QFormLayout,
     QHBoxLayout,
     QInputDialog,
@@ -65,7 +66,7 @@ from gitten.github_auth import (
 )
 from gitten.runtime_paths import RuntimePaths
 from gitten.remote_web import select_remote_web_url
-from gitten.repository_registry import RepositoryRecord, RepositoryRegistry
+from gitten.repository_registry import ProfileRegistry, RepositoryRecord, RepositoryRegistry
 
 MAX_CONFIG_SIZE = 64 * 1024
 MAX_RECENT_REPOSITORIES = 10
@@ -134,6 +135,17 @@ class DiffHighlighter(QSyntaxHighlighter):
         else:
             return
         self.setFormat(0, len(text), fmt)
+
+
+class ClickableLabel(QLabel):
+    """A QLabel that exposes one ordinary left-click signal."""
+
+    clicked = pyqtSignal()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 GIT_TERMINOLOGY = (
@@ -1329,12 +1341,12 @@ class ConflictDialog(QDialog):
             ("Theirs", stages.theirs if stages else None),
         )
         for name, text in values:
-            view = QPlainTextEdit(self.tabs); view.setReadOnly(True); view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-            view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+            view = QPlainTextEdit(self.tabs); view.setReadOnly(True); view.setLineWrapMode(window._display_line_wrap_mode())
+            view.setFont(window._display_font())
             view.setPlainText(text if text is not None else "This stage is not available for this conflict.")
             self.tabs.addTab(view, name)
-        working = QPlainTextEdit(self.tabs); working.setReadOnly(True); working.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        working.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        working = QPlainTextEdit(self.tabs); working.setReadOnly(True); working.setLineWrapMode(window._display_line_wrap_mode())
+        working.setFont(window._display_font())
         path = self.repo.root / change.path if self.repo else Path(change.path)
         try:
             working.setPlainText(path.read_text(encoding="utf-8", errors="replace"))
@@ -1404,11 +1416,17 @@ class RepositoriesDialog(QDialog):
     REPOSITORY_ID_ROLE = Qt.ItemDataRole.UserRole
     registry_changed = pyqtSignal()
 
-    def __init__(self, registry: RepositoryRegistry, parent: QWidget | None = None) -> None:
+    def __init__(self, registry: RepositoryRegistry, parent: QWidget | None = None,
+                 *, profiles: ProfileRegistry | None = None) -> None:
         super().__init__(parent)
         self.registry = registry
+        self.profiles = profiles if profiles is not None else ProfileRegistry()
+        self.profile_id = self.profiles.active_profile_id
         self.selected_repository_id: str | None = None
-        self.setWindowTitle(app_dialog_title("Manage Repositories"))
+        profile = self.profiles.get(self.profile_id)
+        self.setWindowTitle(app_dialog_title(
+            f"Manage Repositories — {profile.name}" if profile else "Manage Repositories"
+        ))
         self.setWindowIcon(parent.windowIcon() if parent is not None else QIcon())
         self.setMinimumSize(720, 430)
 
@@ -1437,9 +1455,15 @@ class RepositoriesDialog(QDialog):
         self.manage_menu = QMenu(self.manage_button)
         self.rename_action = self.manage_menu.addAction("Rename Label…")
         self.relink_action = self.manage_menu.addAction("Relink Folder…")
-        self.remove_action = self.manage_menu.addAction("Remove from gitten")
+        self.remove_action = self.manage_menu.addAction(
+            "Remove from Profile" if self.profile_id else "Remove from gitten"
+        )
         self.manage_button.setMenu(self.manage_menu)
         actions.addWidget(self.add_button)
+        if self.profile_id:
+            self.add_registered_button = QPushButton("Add Registered…", self)
+            self.add_registered_button.clicked.connect(self._add_registered)
+            actions.addWidget(self.add_registered_button)
         actions.addWidget(self.manage_button)
         actions.addStretch(1)
 
@@ -1470,7 +1494,7 @@ class RepositoriesDialog(QDialog):
         self.repository_list.clear()
         selected_item: QListWidgetItem | None = None
         query = self.search_edit.text().strip().casefold()
-        for repository in self.registry.repositories:
+        for repository in self.profiles.scoped_repositories(self.registry):
             if query and query not in f"{repository.name}\n{repository.folder}".casefold():
                 continue
             item = QListWidgetItem(self._project_text(repository))
@@ -1491,7 +1515,8 @@ class RepositoriesDialog(QDialog):
 
     def _selected_repository(self) -> RepositoryRecord | None:
         repository_id = self._selected_id()
-        return self.registry.get(repository_id) if repository_id else None
+        return (self.registry.get(repository_id)
+                if repository_id and self.profiles.contains(repository_id, self.profile_id) else None)
 
     def _update_buttons(self) -> None:
         repository = self._selected_repository()
@@ -1500,7 +1525,7 @@ class RepositoriesDialog(QDialog):
         self.manage_button.setEnabled(selected)
         self.rename_action.setEnabled(selected)
         self.relink_action.setEnabled(selected and not active)
-        self.remove_action.setEnabled(selected and not active)
+        self.remove_action.setEnabled(selected and (bool(self.profile_id) or not active))
         open_button = self.buttons.button(QDialogButtonBox.StandardButton.Open)
         if open_button is not None:
             open_button.setEnabled(selected and repository.folder.is_dir())
@@ -1530,7 +1555,7 @@ class RepositoriesDialog(QDialog):
             return
         existing = self.registry.find_folder(folder)
         if existing is not None:
-            self._populate(existing.repository_id)
+            self._include_registration(existing)
             return
         name, accepted = QInputDialog.getText(
             self,
@@ -1541,8 +1566,30 @@ class RepositoriesDialog(QDialog):
         if not accepted or not name.strip():
             return
         repository = self.registry.add_folder(folder, name)
+        self._include_registration(repository, newly_registered=True)
+
+    def _include_registration(self, repository: RepositoryRecord, *, newly_registered: bool = False) -> None:
+        changed = self.profiles.set_membership(self.profile_id, repository.repository_id, True)
+        if newly_registered or changed:
+            self.registry_changed.emit()
+        if self.profile_id:
+            self.search_edit.clear()
         self._populate(repository.repository_id)
-        self.registry_changed.emit()
+
+    def _add_registered(self) -> None:
+        candidates = [record for record in self.registry.repositories
+                      if not self.profiles.contains(record.repository_id, self.profile_id)]
+        if not candidates:
+            QMessageBox.information(self, app_dialog_title("Add Registered Repository"),
+                                    "All registered repositories already belong to this profile.")
+            return
+        labels = [f"{record.name} — {record.folder}" for record in candidates]
+        label, accepted = QInputDialog.getItem(
+            self, app_dialog_title("Add Registered Repository"),
+            "Repository:", labels, 0, False,
+        )
+        if accepted and label in labels:
+            self._include_registration(candidates[labels.index(label)])
 
     def _rename_selected(self) -> None:
         repository = self._selected_repository()
@@ -1579,6 +1626,17 @@ class RepositoriesDialog(QDialog):
         repository = self._selected_repository()
         if repository is None:
             return
+        if self.profile_id:
+            response = QMessageBox.question(
+                self, app_dialog_title("Remove from Profile"),
+                f"Remove ‘{repository.name}’ from this profile?\n\n"
+                "Its global registration, other memberships and files will be kept.",
+            )
+            if response == QMessageBox.StandardButton.Yes and self.profiles.set_membership(
+                    self.profile_id, repository.repository_id, False):
+                self.registry_changed.emit()
+                self._populate()
+            return
         response = QMessageBox.question(
             self,
             app_dialog_title("Remove Repository Registration"),
@@ -1614,6 +1672,185 @@ class RepositoriesDialog(QDialog):
             return
         self.selected_repository_id = repository.repository_id
         self.accept()
+
+
+class ProfilesDialog(QDialog):
+    """Create named repository sets without opening or modifying repositories."""
+
+    PROFILE_ID_ROLE = Qt.ItemDataRole.UserRole
+    REPOSITORY_ID_ROLE = Qt.ItemDataRole.UserRole
+    profiles_changed = pyqtSignal()
+
+    def __init__(self, profiles: ProfileRegistry, repositories: RepositoryRegistry,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.profiles = profiles
+        self.repositories = repositories
+        self._updating_memberships = False
+        self.setWindowTitle(app_dialog_title("Manage Profiles"))
+        self.setWindowIcon(parent.windowIcon() if parent is not None else QIcon())
+        self.setMinimumSize(760, 440)
+
+        root = QVBoxLayout(self)
+        description = QLabel(
+            "Profiles are named sets of registered repositories. All Repositories includes "
+            "the entire register. Choose a named profile to edit its membership; "
+            "repository files and other profiles are not changed.",
+            self,
+        )
+        description.setWordWrap(True)
+        root.addWidget(description)
+
+        body = QHBoxLayout()
+        left = QVBoxLayout()
+        left.addWidget(QLabel("Profiles", self))
+        self.profile_list = QListWidget(self)
+        self.profile_list.setMinimumWidth(220)
+        self.profile_list.itemSelectionChanged.connect(self._profile_selected)
+        left.addWidget(self.profile_list, 1)
+        profile_buttons = QHBoxLayout()
+        self.add_button = QPushButton("New…", self)
+        self.rename_button = QPushButton("Rename…", self)
+        self.remove_button = QPushButton("Remove…", self)
+        profile_buttons.addWidget(self.add_button)
+        profile_buttons.addWidget(self.rename_button)
+        profile_buttons.addWidget(self.remove_button)
+        left.addLayout(profile_buttons)
+        body.addLayout(left, 1)
+
+        right = QVBoxLayout()
+        right.addWidget(QLabel("Repositories in selected profile", self))
+        self.repository_list = QListWidget(self)
+        self.repository_list.itemChanged.connect(self._membership_changed)
+        right.addWidget(self.repository_list, 2)
+        body.addLayout(right, 2)
+        root.addLayout(body, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+        self.add_button.clicked.connect(self._add_profile)
+        self.rename_button.clicked.connect(self._rename_profile)
+        self.remove_button.clicked.connect(self._remove_profile)
+        self._populate_profiles(self.profiles.active_profile_id)
+
+    def _selected_profile_id(self) -> str | None:
+        item = self.profile_list.currentItem()
+        return str(item.data(self.PROFILE_ID_ROLE)) if item is not None else None
+
+    def _populate_profiles(self, selected_id: str | None = None) -> None:
+        self.profile_list.clear()
+        all_item = QListWidgetItem("All Repositories")
+        all_item.setData(self.PROFILE_ID_ROLE, "")
+        self.profile_list.addItem(all_item)
+        selected_item = all_item if not selected_id else None
+        for profile in self.profiles.profiles:
+            item = QListWidgetItem(profile.name)
+            item.setData(self.PROFILE_ID_ROLE, profile.profile_id)
+            self.profile_list.addItem(item)
+            if profile.profile_id == selected_id:
+                selected_item = item
+        if selected_item is not None:
+            self.profile_list.setCurrentItem(selected_item)
+        elif self.profile_list.count():
+            self.profile_list.setCurrentRow(0)
+        else:
+            self._populate_repositories(None)
+        self._update_buttons()
+
+    def _populate_repositories(self, profile_id: str | None) -> None:
+        self._updating_memberships = True
+        try:
+            self.repository_list.clear()
+            profile = self.profiles.get(profile_id or "")
+            selected = set(profile.repository_ids) if profile is not None else set()
+            for repository in self.repositories.repositories:
+                item = QListWidgetItem(repository.name)
+                item.setToolTip(str(repository.folder))
+                item.setData(self.REPOSITORY_ID_ROLE, repository.repository_id)
+                if profile is not None:
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    item.setCheckState(
+                        Qt.CheckState.Checked if repository.repository_id in selected
+                        else Qt.CheckState.Unchecked
+                    )
+                self.repository_list.addItem(item)
+        finally:
+            self._updating_memberships = False
+
+    def _profile_selected(self) -> None:
+        profile_id = self._selected_profile_id()
+        self._populate_repositories(profile_id)
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        selected = bool(self._selected_profile_id())
+        self.rename_button.setEnabled(selected)
+        self.remove_button.setEnabled(selected)
+        self.repository_list.setEnabled(self._selected_profile_id() is not None)
+
+    def _add_profile(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, app_dialog_title("New Profile"), "Profile name:"
+        )
+        if not accepted:
+            return
+        profile = self.profiles.add(name)
+        if profile is None:
+            QMessageBox.warning(
+                self, app_dialog_title("New Profile"),
+                "Enter a unique, non-empty profile name.",
+            )
+            return
+        self._populate_profiles(profile.profile_id)
+        self.profiles_changed.emit()
+
+    def _rename_profile(self) -> None:
+        profile_id = self._selected_profile_id()
+        profile = self.profiles.get(profile_id or "")
+        if profile is None:
+            return
+        name, accepted = QInputDialog.getText(
+            self, app_dialog_title("Rename Profile"), "Profile name:", text=profile.name
+        )
+        if not accepted:
+            return
+        if not self.profiles.rename(profile.profile_id, name):
+            QMessageBox.warning(
+                self, app_dialog_title("Rename Profile"),
+                "Enter a unique, non-empty profile name.",
+            )
+            return
+        self._populate_profiles(profile.profile_id)
+        self.profiles_changed.emit()
+
+    def _remove_profile(self) -> None:
+        profile_id = self._selected_profile_id()
+        profile = self.profiles.get(profile_id or "")
+        if profile is None:
+            return
+        response = QMessageBox.question(
+            self,
+            app_dialog_title("Remove Profile"),
+            f"Remove profile ‘{profile.name}’?\n\nRegistered repositories and their files will not be changed.",
+        )
+        if response != QMessageBox.StandardButton.Yes:
+            return
+        if self.profiles.remove(profile.profile_id):
+            self._populate_profiles()
+            self.profiles_changed.emit()
+
+    def _membership_changed(self, item: QListWidgetItem) -> None:
+        if self._updating_memberships:
+            return
+        profile_id = self._selected_profile_id()
+        repository_id = str(item.data(self.REPOSITORY_ID_ROLE) or "")
+        if not profile_id or not repository_id:
+            return
+        included = item.checkState() == Qt.CheckState.Checked
+        if self.profiles.set_membership(profile_id, repository_id, included):
+            self.profiles_changed.emit()
 
 
 class RepositoryShortcutFilter(QObject):
@@ -1662,6 +1899,7 @@ class GittenWindow(QMainWindow):
         self.repository: GitRepository | None = None
         self.recent_repositories: list[str] = []
         self.repository_registry = RepositoryRegistry()
+        self.profile_registry = ProfileRegistry()
         self.branch_dialog: BranchDialog | None = None
         self.remotes_dialog: RemotesDialog | None = None
         self.shortcuts_dialog: QDialog | None = None
@@ -1714,17 +1952,20 @@ class GittenWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(self.runtime_paths.icon_path)))
 
         self._load_preferences()
+        self._session_profile_id = self.profile_registry.active_profile_id
+        self.repository_registry.set_active("")
         self._build_ui()
         self._apply_theme()
         self._update_repository_state()
 
         if initial_repository is not None:
             self.open_repository(initial_repository)
-        elif self.last_repository:
-            try:
-                self.open_repository(self.last_repository, quiet=True)
-            except Exception:
-                pass
+        elif self.profile_registry.remembered_repository():
+            self._restore_profile_repository()
+        elif (self._legacy_last_repository and self.last_repository
+              and not self.profile_registry.active_profile_id):
+            # Legacy configurations may have a last path predating the register.
+            self.open_repository(self.last_repository, quiet=True)
 
     def _run_background(self, function, on_result, *, on_error=None) -> None:
         if self._shutting_down:
@@ -1776,8 +2017,11 @@ class GittenWindow(QMainWindow):
     # ---------- preferences ----------
     def _load_preferences(self) -> None:
         self.last_repository = ""
+        self._legacy_last_repository = False
         self.theme = "system"
         self.default_commit_message = ""
+        self.display_font_string = ""
+        self.word_wrap = False
         path = self.runtime_paths.config_path
         if not path.is_file():
             for legacy in self.runtime_paths.legacy_config_paths:
@@ -1799,6 +2043,25 @@ class GittenWindow(QMainWindow):
             data.get("repositories", []),
             data.get("active_repository_id", ""),
         )
+        self.profile_registry.load(
+            data.get("profiles", []),
+            data.get("active_profile_id", ""),
+            data.get("profile_last_repository_ids"),
+        )
+        self._legacy_last_repository = "profile_last_repository_ids" not in data
+        if self._legacy_last_repository:
+            # 0.2.6 had one global last path, even when a profile was selected.
+            # Keep it in All and migrate to the selected profile only if a member.
+            legacy_path = data.get("last_repository")
+            record = self.repository_registry.find_folder(legacy_path) if (
+                isinstance(legacy_path, str) and legacy_path) else None
+            if record is not None:
+                self.profile_registry.remember_repository("", record.repository_id)
+                self.profile_registry.remember_repository(
+                    self.profile_registry.active_profile_id, record.repository_id)
+        self.profile_registry.prune_repository_ids(
+            {item.repository_id for item in self.repository_registry.repositories}
+        )
         if isinstance(data.get("last_repository"), str):
             self.last_repository = data["last_repository"]
         saved_theme = data.get("theme")
@@ -1809,6 +2072,12 @@ class GittenWindow(QMainWindow):
         message = data.get("default_commit_message")
         if isinstance(message, str):
             self.default_commit_message = message.strip().replace("\n", " ").replace("\r", " ")[:4096]
+        display_font = data.get("display_font")
+        if isinstance(display_font, str) and len(display_font) <= 4096:
+            self.display_font_string = display_font
+        word_wrap = data.get("word_wrap")
+        if isinstance(word_wrap, bool):
+            self.word_wrap = word_wrap
 
     def _save_preferences(self) -> None:
         root = self.runtime_paths.config_root
@@ -1819,8 +2088,14 @@ class GittenWindow(QMainWindow):
             "repository_registry_version": self.repository_registry.SCHEMA_VERSION,
             "repositories": self.repository_registry.serialise(),
             "active_repository_id": self.repository_registry.active_repository_id,
+            "profile_registry_version": self.profile_registry.SCHEMA_VERSION,
+            "profiles": self.profile_registry.serialise(),
+            "active_profile_id": self.profile_registry.active_profile_id,
+            "profile_last_repository_ids": self.profile_registry.serialise_last_repositories(),
             "theme": self.theme,
             "default_commit_message": self.default_commit_message,
+            "display_font": self.display_font_string,
+            "word_wrap": self.word_wrap,
         }
         temp = root / ".gitten.json.tmp"
         temp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -1840,7 +2115,10 @@ class GittenWindow(QMainWindow):
             self._rebuild_start_recent()
         if hasattr(self, "start_repositories"):
             self._rebuild_start_repositories()
-        self._save_preferences()
+        try:
+            self._save_preferences()
+        except OSError as exc:
+            self.show_git_error(exc)
 
     # ---------- UI ----------
     def _build_ui(self) -> None:
@@ -1855,8 +2133,11 @@ class GittenWindow(QMainWindow):
         start_outer.setContentsMargins(48, 30, 48, 32)
         start_outer.setSpacing(10)
 
-        start_logo = QLabel(self.start_page)
+        start_logo = self.start_logo = ClickableLabel(self.start_page)
         start_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        start_logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        start_logo.setToolTip("Choose profile")
+        start_logo.clicked.connect(self._show_profile_menu_from_logo)
         if self.runtime_paths.icon_path.is_file():
             pixmap = QPixmap(str(self.runtime_paths.icon_path))
             if not pixmap.isNull():
@@ -1939,9 +2220,11 @@ class GittenWindow(QMainWindow):
         brand_layout = QHBoxLayout(brand_widget)
         brand_layout.setContentsMargins(0, 0, 4, 0)
         brand_layout.setSpacing(7)
-        self.brand_logo = QLabel(brand_widget)
+        self.brand_logo = ClickableLabel(brand_widget)
         self.brand_logo.setFixedSize(42, 42)
         self.brand_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.brand_logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.brand_logo.clicked.connect(self._show_profile_menu_from_logo)
         if self.runtime_paths.icon_path.is_file():
             pixmap = QPixmap(str(self.runtime_paths.icon_path))
             if not pixmap.isNull():
@@ -1953,6 +2236,7 @@ class GittenWindow(QMainWindow):
                     )
                 )
         brand_layout.addWidget(self.brand_logo)
+        self._update_profile_indicator()
         repo_row.addWidget(brand_widget)
 
         repo_identity = QWidget(central)
@@ -2031,8 +2315,8 @@ class GittenWindow(QMainWindow):
         diff_layout.addWidget(self.diff_title)
         self.diff_view = QPlainTextEdit(diff_page)
         self.diff_view.setReadOnly(True)
-        self.diff_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.diff_view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.diff_view.setLineWrapMode(self._display_line_wrap_mode())
+        self.diff_view.setFont(self._display_font())
         self.diff_highlighter = DiffHighlighter(self.diff_view.document())
         diff_layout.addWidget(self.diff_view, 1)
         self.hunk_controls = QWidget(diff_page)
@@ -2135,7 +2419,7 @@ class GittenWindow(QMainWindow):
         self.close_repository_action.setShortcut(QKeySequence("Ctrl+W"))
         self.close_repository_action.triggered.connect(self.close_repository)
         self.manage_repositories_action = QAction("Manage Repositories…", self)
-        self.manage_repositories_action.setShortcut(QKeySequence("Ctrl+R"))
+        self.manage_repositories_action.setShortcut(QKeySequence("F9"))
         self.manage_repositories_action.triggered.connect(self.show_repositories)
         self.previous_repository_action = QAction("Previous Repository", self)
         self.previous_repository_action.setShortcut(QKeySequence("Ctrl+Up"))
@@ -2165,7 +2449,7 @@ class GittenWindow(QMainWindow):
         self.push_action.setShortcut(QKeySequence("Ctrl+P"))
         self.push_action.triggered.connect(self.push_repository)
         self.remotes_action = QAction("Remotes…", self)
-        self.remotes_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        self.remotes_action.setShortcut(QKeySequence("Ctrl+R"))
         self.remotes_action.triggered.connect(self.show_remotes)
         self.branches_action = QAction("Branches…", self)
         self.branches_action.setShortcut(QKeySequence("Ctrl+B"))
@@ -2194,7 +2478,7 @@ class GittenWindow(QMainWindow):
         self.unstage_all_action = QAction("Unstage All", self)
         self.unstage_all_action.triggered.connect(self.unstage_all)
         self.commit_action = QAction("Commit Staged", self)
-        self.commit_action.setShortcut(QKeySequence("Ctrl+Enter"))
+        self.commit_action.setShortcuts([QKeySequence("Ctrl+Enter"), QKeySequence("Ctrl+Return")])
         self.commit_action.triggered.connect(self.commit_staged)
         self.commit_message_group = QActionGroup(self)
         self.commit_message_group.setExclusive(True)
@@ -2240,6 +2524,11 @@ class GittenWindow(QMainWindow):
         self.theme_dark_action = QAction("Dark", self, checkable=True)
         self.theme_light_action = QAction("Light", self, checkable=True)
         self.theme_system_action = QAction("System", self, checkable=True)
+        self.display_font_action = QAction("Display Font…", self)
+        self.display_font_action.triggered.connect(self.choose_display_font)
+        self.word_wrap_action = QAction("Word Wrap", self, checkable=True)
+        self.word_wrap_action.setChecked(self.word_wrap)
+        self.word_wrap_action.triggered.connect(self.set_word_wrap)
         for action, value in (
             (self.theme_dark_action, "dark"),
             (self.theme_light_action, "light"),
@@ -2270,8 +2559,10 @@ class GittenWindow(QMainWindow):
         repo_menu.addAction(self.push_action)
         repo_menu.addSeparator()
         repo_menu.addAction(self.remotes_action)
-        repo_menu.addSeparator()
         repo_menu.addAction(self.branches_action)
+        repo_menu.addSeparator()
+        self.profile_menu = repo_menu.addMenu("Profile")
+        self._rebuild_profile_menu()
         repo_menu.addSeparator()
         repo_menu.addAction(self.identity_action)
         repo_menu.addAction(self.authentication_action)
@@ -2295,6 +2586,8 @@ class GittenWindow(QMainWindow):
         view_menu = self.menuBar().addMenu("&View")
         self.theme_menu = view_menu.addMenu("Theme")
         self.theme_menu.addActions([self.theme_dark_action, self.theme_light_action, self.theme_system_action])
+        view_menu.addAction(self.display_font_action)
+        view_menu.addAction(self.word_wrap_action)
         view_menu.addSeparator()
         view_menu.addAction(self.focus_changes_action)
         view_menu.addAction(self.focus_diff_action)
@@ -2325,21 +2618,27 @@ class GittenWindow(QMainWindow):
 
         toolbar.addAction(self.open_action)
         toolbar.addWidget(gap(8))
-        toolbar.addAction(self.refresh_action)
+        toolbar.addAction(self.manage_repositories_action)
         spring = QWidget(toolbar)
         spring.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spring)
+        toolbar.addAction(self.refresh_action)
+        toolbar.addWidget(gap(8))
         toolbar.addAction(self.fetch_action)
         toolbar.addWidget(gap(8))
         toolbar.addAction(self.pull_action)
         toolbar.addWidget(gap(8))
         toolbar.addAction(self.push_action)
 
+    def _profile_recent_paths(self) -> list[str]:
+        return self.profile_registry.scoped_recent_paths(
+            self.repository_registry, self.recent_repositories)
+
     def _rebuild_recent_menu(self) -> None:
         if not hasattr(self, "recent_menu"):
             return
         self.recent_menu.clear()
-        valid = [path for path in self.recent_repositories if Path(path).exists()]
+        valid = [path for path in self._profile_recent_paths() if Path(path).exists()]
         if not valid:
             action = self.recent_menu.addAction("No recent repositories")
             action.setEnabled(False)
@@ -2347,7 +2646,7 @@ class GittenWindow(QMainWindow):
             return
         for path in valid:
             action = self.recent_menu.addAction(path)
-            action.triggered.connect(lambda checked=False, value=path: self.open_repository(value))
+            action.triggered.connect(lambda checked=False, value=path: self._open_recent_repository(value))
         self.recent_menu.addSeparator()
         clear = self.recent_menu.addAction("Clear Recent Repositories")
         clear.triggered.connect(self.clear_recent_repositories)
@@ -2357,7 +2656,7 @@ class GittenWindow(QMainWindow):
         if not hasattr(self, "start_recent"):
             return
         self.start_recent.clear()
-        valid = [path for path in self.recent_repositories if Path(path).exists()]
+        valid = [path for path in self._profile_recent_paths() if Path(path).exists()]
         if not valid:
             item = QListWidgetItem("No recent repositories")
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
@@ -2372,23 +2671,149 @@ class GittenWindow(QMainWindow):
     def _open_start_recent(self, item: QListWidgetItem) -> None:
         path = item.data(Qt.ItemDataRole.UserRole)
         if path:
-            self.open_repository(str(path))
+            self._open_recent_repository(str(path))
+
+    def _open_recent_repository(self, path: str) -> None:
+        if path not in self._profile_recent_paths():
+            return
+        if self.profile_registry.active_profile_id:
+            record = self.repository_registry.find_folder(path)
+            if record is not None:
+                self._open_registered_repository(record.repository_id)
+        else:
+            self.open_repository(path)
 
     def clear_recent_repositories(self) -> None:
-        self.recent_repositories.clear()
+        scoped = set(self._profile_recent_paths())
+        self.recent_repositories = [path for path in self.recent_repositories if path not in scoped]
         self._rebuild_recent_menu()
         self._rebuild_start_recent()
         self._save_preferences()
 
+    def _profile_repositories(self) -> tuple[RepositoryRecord, ...]:
+        return self.profile_registry.scoped_repositories(self.repository_registry)
+
+    def _active_profile_name(self) -> str:
+        profile = self.profile_registry.get(self.profile_registry.active_profile_id)
+        return profile.name if profile is not None else "All Repositories"
+
+    def _update_profile_indicator(self) -> None:
+        for name in ("brand_logo", "start_logo"):
+            logo = getattr(self, name, None)
+            if logo is not None:
+                logo.setToolTip(f"Profile: {self._active_profile_name()}\nClick to choose a profile")
+
+    def _rebuild_profile_menu(self) -> None:
+        if not hasattr(self, "profile_menu"):
+            return
+        self.profile_menu.clear()
+        if hasattr(self, "profile_action_group"):
+            self.profile_action_group.deleteLater()
+        self.profile_action_group = QActionGroup(self.profile_menu)
+        self.profile_action_group.setExclusive(True)
+        active_id = self.profile_registry.active_profile_id
+
+        all_action = QAction("All Repositories", self.profile_menu, checkable=True)
+        all_action.setData("")
+        all_action.setChecked(not active_id)
+        all_action.triggered.connect(lambda _checked=False: self._select_profile(""))
+        self.profile_action_group.addAction(all_action)
+        self.profile_menu.addAction(all_action)
+
+        profiles = self.profile_registry.profiles
+        if profiles:
+            self.profile_menu.addSeparator()
+            for profile in profiles:
+                action = QAction(profile.name, self.profile_menu, checkable=True)
+                action.setData(profile.profile_id)
+                action.setChecked(profile.profile_id == active_id)
+                action.triggered.connect(
+                    lambda _checked=False, profile_id=profile.profile_id:
+                    self._select_profile(profile_id)
+                )
+                self.profile_action_group.addAction(action)
+                self.profile_menu.addAction(action)
+
+        self.profile_menu.addSeparator()
+        manage = self.profile_menu.addAction("Manage Profiles…")
+        manage.triggered.connect(self.show_profiles)
+        self._update_profile_indicator()
+
+    def _sync_profile_selection(self) -> None:
+        for action in self.profile_action_group.actions():
+            action.setChecked(action.data() == self.profile_registry.active_profile_id)
+        self._update_profile_indicator()
+
+    def _select_profile(self, profile_id: str) -> None:
+        if (self._git_busy() or profile_id == self.profile_registry.active_profile_id
+                or not self.profile_registry.set_active(profile_id)):
+            self._sync_profile_selection()
+            return
+        self._restore_profile_repository()
+        try:
+            self._save_preferences()
+        except OSError as exc:
+            self.show_git_error(exc)
+        self._sync_profile_selection()
+
+    def _restore_profile_repository(self) -> None:
+        """Switch sessions using a remembered member, never an unrelated global path."""
+        self._session_profile_id = self.profile_registry.active_profile_id
+        target = self.profile_registry.remembered_repository()
+        active = self.repository_registry.active_repository_id
+        if not target or target != active or self.repository is None:
+            self._reset_repository_session()
+            if target and not self._open_registered_repository(target, quiet=True):
+                self.profile_registry.remember_repository(self._session_profile_id, "")
+        self._update_repository_state()
+        self._rebuild_recent_menu()
+        self._rebuild_start_repositories()
+
+    def _show_profile_menu_from_logo(self) -> None:
+        if not hasattr(self, "profile_menu") or self._git_busy():
+            return
+        self._sync_profile_selection()
+        source = self.sender()
+        if not isinstance(source, QLabel):
+            source = self.brand_logo
+        self.profile_menu.exec(source.mapToGlobal(source.rect().bottomLeft()))
+
+    def _persist_profiles(self) -> None:
+        self.profile_registry.prune_repository_ids(
+            {item.repository_id for item in self.repository_registry.repositories}
+        )
+        if self._session_profile_id != self.profile_registry.active_profile_id:
+            # Deleting the active named profile returns to the All session.
+            self._restore_profile_repository()
+        elif (self.repository is not None
+              and not self.profile_registry.contains(self.repository_registry.active_repository_id)):
+            self._reset_repository_session()
+            self._update_repository_state()
+        try:
+            self._save_preferences()
+        except OSError as exc:
+            self.show_git_error(exc)
+        self._rebuild_profile_menu()
+        self._rebuild_recent_menu()
+        self._rebuild_start_repositories()
+        self._update_repository_navigation_actions()
+
+    def show_profiles(self) -> None:
+        if self._git_busy():
+            return
+        dialog = ProfilesDialog(self.profile_registry, self.repository_registry, self)
+        dialog.profiles_changed.connect(self._persist_profiles)
+        dialog.exec()
+
     def _update_repository_navigation_actions(self) -> None:
-        enabled = bool(self.repository_registry.repositories) and not self._git_busy()
+        enabled = bool(self._profile_repositories()) and not self._git_busy()
         self.previous_repository_action.setEnabled(enabled)
         self.next_repository_action.setEnabled(enabled)
 
     def _navigate_repository(self, direction: int) -> None:
         if self._git_busy() or direction not in (-1, 1):
             return
-        records = self.repository_registry.repositories
+        records = self._profile_repositories()
         if not records:
             return
         active_id = self.repository_registry.active_repository_id
@@ -2405,9 +2830,13 @@ class GittenWindow(QMainWindow):
         if not hasattr(self, "start_repositories"):
             return
         self.start_repositories.clear()
-        repositories = self.repository_registry.repositories
+        repositories = self._profile_repositories()
         if not repositories:
-            item = QListWidgetItem("No registered repositories")
+            empty_text = (
+                "No registered repositories" if not self.repository_registry.repositories
+                else "No repositories in this profile"
+            )
+            item = QListWidgetItem(empty_text)
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
             self.start_repositories.addItem(item)
             return
@@ -2426,38 +2855,38 @@ class GittenWindow(QMainWindow):
         if repository_id:
             self._open_registered_repository(str(repository_id))
 
-    def _open_registered_repository(self, repository_id: str) -> None:
-        if self._git_busy():
-            return
+    def _open_registered_repository(self, repository_id: str, *, quiet: bool = False) -> bool:
+        if self._git_busy() or not self.profile_registry.contains(repository_id):
+            return False
         repository = self.repository_registry.get(repository_id)
         if repository is None:
-            return
+            return False
         if not repository.folder.is_dir():
-            QMessageBox.warning(
-                self,
-                app_dialog_title("Repository Folder Unavailable"),
-                "Relink this Repository to an available folder before opening it.",
-            )
-            return
+            if not quiet:
+                QMessageBox.warning(
+                    self,
+                    app_dialog_title("Repository Folder Unavailable"),
+                    "Relink this Repository to an available folder before opening it.",
+                )
+            return False
         try:
             repo = GitRepository(repository.folder)
             if repo.root != repository.folder:
                 raise GitError("The registered folder is no longer the repository root. Relink it in Manage Repositories.")
         except (GitError, OSError, subprocess.SubprocessError) as exc:
-            self.show_git_error(exc)
-            return
+            if not quiet:
+                self.show_git_error(exc)
+            return False
         self._activate_repository(repo)
+        return True
 
     def _persist_repository_registry(self) -> None:
-        try:
-            self._save_preferences()
-        except OSError as exc:
-            self.show_git_error(exc)
-        self._rebuild_start_repositories()
-        self._update_repository_navigation_actions()
+        self._persist_profiles()
 
     def show_repositories(self) -> None:
-        dialog = RepositoriesDialog(self.repository_registry, self)
+        if self._git_busy():
+            return
+        dialog = RepositoriesDialog(self.repository_registry, self, profiles=self.profile_registry)
         dialog.registry_changed.connect(self._persist_repository_registry)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_repository_id:
             self._open_registered_repository(dialog.selected_repository_id)
@@ -2555,6 +2984,10 @@ class GittenWindow(QMainWindow):
             self._reset_repository_session()
             self.repository = repo
         registered = self.repository_registry.add_folder(repo.root)
+        self.profile_registry.set_membership(
+            self.profile_registry.active_profile_id, registered.repository_id, True)
+        self.profile_registry.remember_repository(
+            self.profile_registry.active_profile_id, registered.repository_id)
         self.repository_registry.set_active(registered.repository_id)
         self._remember_repository(repo.root)
         self._update_repository_state()
@@ -2600,6 +3033,7 @@ class GittenWindow(QMainWindow):
         """Close the current repository session without changing repository data."""
         if self.repository is None or self._git_busy():
             return
+        self.profile_registry.remember_repository(self.profile_registry.active_profile_id, "")
         self._reset_repository_session()
         self._rebuild_start_repositories()
         self._update_repository_navigation_actions()
@@ -2796,10 +3230,7 @@ class GittenWindow(QMainWindow):
         return self._local_mutation_busy or self.git_process.state() != QProcess.ProcessState.NotRunning
 
     def _update_window_title(self) -> None:
-        if self.repository is not None:
-            self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")
-        else:
-            self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
+        self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
 
     def _update_repository_state(self) -> None:
         self._update_window_title()
@@ -2819,6 +3250,9 @@ class GittenWindow(QMainWindow):
         if hasattr(self, "recent_menu"):
             self.recent_menu.setEnabled(not busy)
         self.manage_repositories_action.setEnabled(not busy)
+        self.profile_menu.setEnabled(not busy)
+        self.brand_logo.setEnabled(not busy)
+        self.start_logo.setEnabled(not busy)
         self._update_repository_navigation_actions()
         for action in (self.close_repository_action, self.refresh_action, self.open_folder_action, self.branches_action, self.identity_action, self.authentication_action, self.stage_all_action, self.unstage_all_action, self.focus_changes_action, self.focus_diff_action, self.focus_history_action):
             action.setEnabled(has_repo and not busy)
@@ -3580,7 +4014,43 @@ class GittenWindow(QMainWindow):
             self._update_repository_state()
         self.statusBar().showMessage("Git process error", 8000)
 
-    # ---------- theme/help ----------
+    # ---------- display/theme/help ----------
+    def _display_font(self) -> QFont:
+        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        if self.display_font_string:
+            restored = QFont()
+            if restored.fromString(self.display_font_string):
+                font = restored
+        return font
+
+    def _display_line_wrap_mode(self):
+        return (
+            QPlainTextEdit.LineWrapMode.WidgetWidth
+            if self.word_wrap else QPlainTextEdit.LineWrapMode.NoWrap
+        )
+
+    def _apply_display_preferences(self) -> None:
+        if hasattr(self, "diff_view"):
+            self.diff_view.setFont(self._display_font())
+            self.diff_view.setLineWrapMode(self._display_line_wrap_mode())
+        if hasattr(self, "word_wrap_action"):
+            self.word_wrap_action.setChecked(self.word_wrap)
+
+    def choose_display_font(self) -> None:
+        font, accepted = QFontDialog.getFont(
+            self._display_font(), self, app_dialog_title("Display Font")
+        )
+        if not accepted:
+            return
+        self.display_font_string = font.toString()
+        self._apply_display_preferences()
+        self._save_preferences()
+
+    def set_word_wrap(self, enabled: bool) -> None:
+        self.word_wrap = bool(enabled)
+        self._apply_display_preferences()
+        self._save_preferences()
+
     def set_theme(self, theme: str) -> None:
         if theme not in {"dark", "light", "system"}:
             return

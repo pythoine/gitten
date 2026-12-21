@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gitten.repository_registry import RepositoryRegistry
+from gitten.repository_registry import ProfileRegistry, RepositoryRegistry
 
 
 class RepositoryRegistryTests(unittest.TestCase):
@@ -47,6 +47,96 @@ class RepositoryRegistryTests(unittest.TestCase):
             self.assertEqual(len(registry.repositories), 1)
             self.assertEqual(registry.repositories[0].repository_id, "a")
             self.assertEqual(registry.active_repository_id, "")
+
+
+class ProfileRegistryTests(unittest.TestCase):
+    def test_profiles_roundtrip_membership_and_active_filter(self) -> None:
+        profiles = ProfileRegistry()
+        pythoine = profiles.add("Pythoine")
+        linspectacles = profiles.add("LinSpectacles")
+        self.assertIsNotNone(pythoine)
+        self.assertIsNotNone(linspectacles)
+        self.assertIsNone(profiles.add("pythoine"))
+        self.assertTrue(profiles.set_membership(pythoine.profile_id, "repo-a", True))
+        self.assertTrue(profiles.set_membership(pythoine.profile_id, "repo-b", True))
+        self.assertTrue(profiles.set_membership(linspectacles.profile_id, "repo-c", True))
+        self.assertTrue(profiles.set_active(pythoine.profile_id))
+        self.assertEqual(profiles.active_repository_ids(), {"repo-a", "repo-b"})
+        raw = profiles.serialise()
+        clone = ProfileRegistry()
+        clone.load(raw, pythoine.profile_id)
+        self.assertEqual(clone.active_repository_ids(), {"repo-a", "repo-b"})
+        self.assertTrue(clone.prune_repository_ids({"repo-b", "repo-c"}))
+        self.assertEqual(clone.active_repository_ids(), {"repo-b"})
+        self.assertTrue(clone.remove(pythoine.profile_id))
+        self.assertEqual(clone.active_profile_id, "")
+        self.assertIsNone(clone.active_repository_ids())
+
+    def test_profile_names_are_unique_and_membership_is_explicit(self) -> None:
+        profiles = ProfileRegistry()
+        item = profiles.add("Pythoine")
+        self.assertFalse(profiles.rename(item.profile_id, ""))
+        other = profiles.add("Other")
+        self.assertFalse(profiles.rename(other.profile_id, "PYTHOINE"))
+        self.assertTrue(profiles.rename(other.profile_id, "LinSpectacles"))
+        self.assertFalse(profiles.set_membership(item.profile_id, "repo-a", False))
+        self.assertTrue(profiles.set_membership(item.profile_id, "repo-a", True))
+        self.assertFalse(profiles.set_membership(item.profile_id, "repo-a", True))
+        self.assertTrue(profiles.set_membership(item.profile_id, "repo-a", False))
+
+
+    def test_shared_registry_scopes_and_independent_last_repository_roundtrip(self):
+        registry = RepositoryRegistry()
+        a = registry.add_folder("/repo/a")
+        b = registry.add_folder("/repo/b")
+        c = registry.add_folder("/repo/c")
+        profiles = ProfileRegistry()
+        p = profiles.add("Pythoine").profile_id
+        q = profiles.add("LinSpectacles").profile_id
+        self.assertIsNone(profiles.add("All Repositories"))
+        self.assertFalse(profiles.rename(p, "all repositories"))
+        profiles.set_membership(p, a.repository_id, True)
+        profiles.set_membership(p, b.repository_id, True)
+        profiles.set_membership(q, b.repository_id, True)
+        profiles.set_membership(q, c.repository_id, True)
+        paths = [str(c.folder), str(b.folder), str(a.folder), "/legacy/unregistered"]
+        profiles.set_active(p)
+        self.assertEqual(profiles.scoped_repositories(registry), (a, b))
+        self.assertEqual(profiles.scoped_recent_paths(registry, paths), paths[1:3])
+        self.assertTrue(profiles.remember_repository(p, a.repository_id))
+        self.assertFalse(profiles.remember_repository(p, c.repository_id))
+        self.assertTrue(profiles.remember_repository(q, b.repository_id))
+        self.assertTrue(profiles.remember_repository("", c.repository_id))
+        copy = ProfileRegistry()
+        copy.load(profiles.serialise(), p, profiles.serialise_last_repositories())
+        self.assertEqual(copy.remembered_repository(), a.repository_id)
+        copy.set_active(q)
+        self.assertEqual(copy.remembered_repository(), b.repository_id)
+        self.assertEqual(copy.scoped_recent_paths(registry, paths), paths[:2])
+        copy.set_active("")
+        self.assertEqual(copy.scoped_repositories(registry), (a, b, c))
+        self.assertEqual(copy.scoped_recent_paths(registry, paths), paths)
+        self.assertEqual(copy.remembered_repository(), c.repository_id)
+        copy.set_membership(q, b.repository_id, False)
+        self.assertEqual(copy.remembered_repository(q), "")
+        self.assertTrue(copy.contains(b.repository_id, p))
+        copy.remove(p)
+        self.assertIsNotNone(registry.get(a.repository_id))
+        self.assertEqual(copy.remembered_repository(p), "")
+        registry.remove(c.repository_id)
+        copy.prune_repository_ids({a.repository_id, b.repository_id})
+        self.assertEqual(copy.remembered_repository(""), "")
+        self.assertFalse(copy.contains(c.repository_id, q))
+
+    def test_saved_ids_ignore_unknown_profiles_nonmembers_and_removed_records(self):
+        profiles = ProfileRegistry()
+        profiles.load([{"id": "p", "name": "P", "repositories": ["a"]}], "p",
+                      {"p": "b", "unknown": "a", "": "missing"})
+        self.assertEqual(profiles.remembered_repository(), "")
+        self.assertEqual(profiles.remembered_repository("unknown"), "")
+        profiles.prune_repository_ids({"a"})
+        self.assertEqual(profiles.serialise_last_repositories(), {})
+
 
 
 if __name__ == "__main__":

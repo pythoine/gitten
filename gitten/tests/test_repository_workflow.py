@@ -13,7 +13,7 @@ from enum import IntFlag
 from unittest.mock import Mock, patch
 
 from gitten.git_backend import GitError, GitRepository, NotGitRepositoryError, Remote
-from gitten.repository_registry import RepositoryRegistry
+from gitten.repository_registry import ProfileRegistry, RepositoryRegistry
 
 APP_TREE = ast.parse((Path(__file__).resolve().parents[1] / "app.py").read_text())
 
@@ -158,6 +158,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
             first = GitRepository.init(Path(temp) / "alpha")
             second = GitRepository.init(Path(temp) / "beta")
             state = SimpleNamespace(repository=None, repository_registry=RepositoryRegistry(),
+                                    profile_registry=ProfileRegistry(),
                                     _remember_repository=Mock(), _update_repository_state=Mock(),
                                     refresh_repository=Mock(), _reset_repository_session=Mock())
             activate = source_method("GittenWindow", "_activate_repository", GitRepository=GitRepository)
@@ -347,6 +348,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
             first, second, third = (registry.add_folder(Path(temp) / name) for name in ("Zeta", "Alpha", "Beta"))
             navigate = source_method("GittenWindow", "_navigate_repository")
             state = SimpleNamespace(repository_registry=registry, _git_busy=Mock(return_value=False),
+                                    _profile_repositories=lambda: registry.repositories,
                                     _open_registered_repository=Mock(side_effect=registry.set_active))
             navigate(state, 1)
             self.assertEqual(registry.active_repository_id, first.repository_id)

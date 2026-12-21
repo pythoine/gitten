@@ -1,3 +1,32 @@
+# gitten 0.2.7 — Complete repository profile scoping
+
+Direct parent: exact `gitten-0.2.6-source.zip` SHA-256 `bfee32a1a809b6c102cc8419514f880ce551cfbddb78fb1ef7197a72328e73ac`.
+
+- Keep the global named register and implicit, permanent **All Repositories** profile. Named profiles scope Manage Repositories, both recent-repository presentations, the welcome-screen register and repository navigation.
+- In a named profile, **Add Registered…** adds an existing global registration; **Register Repository…**, Open, Clone and Initialise include the registration in that profile. **Remove from Profile** removes only membership. Global unregister remains in All Repositories.
+- Remember each profile's last-open repository by stable registry ID, including All Repositories. Switching restores a valid remembered member or opens the welcome screen; explicit Close clears only the current profile's remembered repository. Removing an active membership closes its session; deleting the selected profile restores the All Repositories session.
+- Migrate existing memberships and the legacy last-open path without assigning an unrelated repository to a named profile. Filter shared recent history by membership; clearing it in a named profile removes only its scoped entries from the shared MRU history.
+- Retain the Repository menu, both logo selectors, toolbar, shortcuts, display font, word wrap, titlebar, Git/authentication semantics, manual README and all unrelated dialogs.
+
+---
+
+# gitten 0.2.6 — Profiles, display preferences and shortcut corrective
+
+Direct parent: user-supplied `gitten-0.2.5-manual.zip` SHA-256 `3e31652c112e8623149cc5e9aec4d1373665b9f27f890111c7788cd53eb63638`.
+
+- Add persistent named **Profiles** as explicit sets of registered repositories. **All Repositories** remains the implicit unfiltered view. Profiles are selectable from **Repository → Profile** and by clicking either gitten logo; **Manage Profiles…** creates, renames, removes and assigns repository membership without opening or modifying repositories.
+- Profile selection filters only the registered-Repositories presentation and Ctrl+Up/Ctrl+Down navigation. Recent Repositories, the active Git repository, Git commands and inactive repository folders remain untouched.
+- Repository menu groups **Remotes…** and **Branches…** together, then places the **Profile** selector between separators before Git Author Identity and Remote Authentication.
+- Add **Manage Repositories…** immediately to the right of **Open Repository…** on the toolbar. Keep the expanding spring, then place **Refresh** immediately before **Fetch / Pull / Push** at the far right.
+- Preserve **Refresh = F5**. Remap **Manage Repositories… = F9** and **Remotes… = Ctrl+R**. Commit Staged accepts both Qt control-key variants for the main Return key and keypad Enter while continuing to display `Ctrl+Enter`.
+- Add persistent **View → Display Font…** and **View → Word Wrap** for textual Diff/conflict review surfaces. The 0.2.5 no-wrap default is preserved until the user enables Word Wrap.
+- Main titlebar is application identity only: `gitten 0.2.6`; the active repository remains in the existing in-window repository header.
+- Preserve the user's manually edited public README as the source parent; alter only the version and text required to document this scoped release.
+
+No Git command semantics, remote-authentication behaviour, repository contents, themes or artwork are changed. `git_backend.py` and `github_auth.py` remain byte-identical to the supplied 0.2.5 parent.
+
+---
+
 # gitten 0.2.5 — Repository management and remote workflow adjustments
 
 - Move Manage Repositories… directly into File immediately below Recent Repositories; remove the Repositories submenu and its radio entries. Ctrl+Up/Down continues to navigate the persistent registry directly.

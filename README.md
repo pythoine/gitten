@@ -14,7 +14,7 @@
 
 gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-Current release: **0.2.5**
+Current release: **0.2.7**
 
 Repository: <https://github.com/pythoine/gitten>
 
@@ -60,7 +60,7 @@ gitten keeps its command structure compact:
 
 **File · Repository · Changes · View · Help**
 
-The main window combines repository status, branch selection, working changes, diff/review information, history, and the commit controls in one workspace. The working area uses three permanent horizontal panes — **Changes · Diff · History** — rather than hiding Changes and History behind tabs. The fixed Repository toolbar provides the most common repository-wide actions: **Open Repository, Refresh, Fetch, Pull, and Push**, with Fetch, Pull and Push aligned to the far right.
+The main window combines repository status, branch selection, working changes, diff/review information, history, and the commit controls in one workspace. The working area uses three permanent horizontal panes — **Changes · Diff · History** — rather than hiding Changes and History behind tabs. The fixed Repository toolbar keeps **Open Repository** and **Manage Repositories** at the left, while **Refresh, Fetch, Pull, and Push** occupy the right-hand side.
 
 The repository name is followed by **Visit Online…** when an unambiguous browser-compatible remote is available. It prefers `origin`, opens the current repository’s web page, and is hidden for local-only or ambiguous remote configurations.
 
@@ -89,10 +89,11 @@ Repository provides the network and repository-configuration controls:
 - **Push**
 - **Remotes…**
 - **Branches…**
+- **Profile**
 - **Git Author Identity…**
 - **Remote Authentication…**
 
-Remote and branch configuration is performed through Git commands rather than by directly rewriting `.git/config`.
+Remote and branch configuration is performed through Git commands rather than by directly rewriting `.git/config`. **Profile** selects either **All Repositories** or a named persistent set of registered repositories; **Manage Profiles…** creates, renames, removes, and assigns repository membership. The same selector is available by clicking the gitten logo. Named profiles filter Manage Repositories, the welcome-screen register, Recent Repositories and Ctrl+Up/Ctrl+Down navigation; All Repositories shows the global inventory and recent history. Registering, opening, cloning or initialising a repository in a named profile adds it to that profile as well as the global register. In Manage Repositories, **Add Registered…** adds an existing registration without browsing for its folder; **Remove from Profile** leaves its global registration and other memberships intact. Each profile remembers its own last open repository, including All Repositories. Switching restores that repository if available, or returns to the welcome screen; explicitly closing a repository clears only that profile's remembered session. Clearing recent history in a named profile removes its visible entries from the shared recent history. Profile membership never deletes or modifies repository files.
 
 ### Changes
 
@@ -118,7 +119,7 @@ The Changes tree supports multi-selection. Whole-file actions can therefore be a
 - Light
 - System
 
-Themes are application-owned and are available independently of packaging format. View also provides **Focus Changes**, **Focus Diff**, and **Focus History** for direct keyboard navigation between the three permanent panes.
+Themes are application-owned and are available independently of packaging format. **View → Display Font…** customises the font used by textual Diff/conflict review surfaces, while **View → Word Wrap** toggles line wrapping without changing repository contents. View also provides **Focus Changes**, **Focus Diff**, and **Focus History** for direct keyboard navigation between the three permanent panes.
 
 ### Help
 
@@ -249,7 +250,7 @@ The official gitten artwork is the dark roundel with Git branch/node and paw-pri
 | Open Repository Folder | `Ctrl+Shift+O` |
 | Initialise Repository… | `Ctrl+N` |
 | Close Repository | `Ctrl+W` |
-| Manage Repositories… | `Ctrl+R` |
+| Manage Repositories… | `F9` |
 | Previous Repository | `Ctrl+Up` |
 | Next Repository | `Ctrl+Down` |
 | Refresh | `F5` |
@@ -257,7 +258,7 @@ The official gitten artwork is the dark roundel with Git branch/node and paw-pri
 | Pull | `Ctrl+Shift+P` |
 | Push | `Ctrl+P` |
 | Branches… | `Ctrl+B` |
-| Remotes… | `Ctrl+Shift+R` |
+| Remotes… | `Ctrl+R` |
 | Stage | `Ctrl+S` |
 | Stage All | `Ctrl+Shift+S` |
 | Commit Staged | `Ctrl+Enter` |
@@ -317,7 +318,7 @@ On Linux, gitten stores its preferences at:
 ~/.config/brunonlinespace/gitten/gitten.json
 ```
 
-Preferences include the most recently opened repository, automatic Recent Repositories, the separate named Repositories register, and the selected application theme.
+Preferences include the most recently opened repository, automatic Recent Repositories, the separate named Repositories register, named Profiles, their active selection and independent last-open repository IDs, the selected application theme, Display Font, Word Wrap, and the optional default commit message.
 
 When no current gitten configuration exists, the application can import the former Gitten Pad configuration and then the older Gittypad prototype configuration. Subsequent saves use the current gitten path; the legacy configuration files are not rewritten as part of normal migration.
 

@@ -86,7 +86,7 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertNotIn("OLD", self.window.diff_view.toPlainText())
         self.assertEqual(self.window.diff_title.text(), "Diff")
         self.assertEqual(self.window.commit_message.text(), "")
-        self.assertEqual(self.window.windowTitle(), f"Beta — gitten {APP_VERSION}")
+        self.assertEqual(self.window.windowTitle(), f"gitten {APP_VERSION}")
         self.drain()
         self.assertEqual(self.window.diff_view.toPlainText(), "Working tree clean.")
         self.assertEqual(len(self.window.repository_registry.repositories), 2)
@@ -179,7 +179,7 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.window.next_repository_action.trigger()
         self.drain()
         self.assertEqual(self.window.repository.root, self.b.root)
-        self.assertEqual(self.window.manage_repositories_action.shortcut(), QKeySequence("Ctrl+R"))
+        self.assertEqual(self.window.manage_repositories_action.shortcut(), QKeySequence("F9"))
 
     def test_remote_and_repository_dialogs_use_single_button_rows(self):
         from PyQt6.QtWidgets import QDialogButtonBox
@@ -312,6 +312,10 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertEqual(self.window.terminology_action.shortcut(), QKeySequence("Shift+F1"))
         self.assertEqual(self.window.clone_action.shortcut(), QKeySequence("Ctrl+Shift+D"))
         self.assertEqual(self.window.open_folder_action.shortcut(), QKeySequence("Ctrl+Shift+O"))
+        self.assertEqual(self.window.manage_repositories_action.shortcut(), QKeySequence("F9"))
+        self.assertEqual(self.window.remotes_action.shortcut(), QKeySequence("Ctrl+R"))
+        self.assertEqual(self.window.commit_action.shortcuts(),
+                         [QKeySequence("Ctrl+Enter"), QKeySequence("Ctrl+Return")])
         self.assertEqual(self.window.fetch_action.shortcut(), QKeySequence("Ctrl+F"))
         self.assertEqual(self.window.push_action.shortcut(), QKeySequence("Ctrl+P"))
         self.assertEqual(self.window.pull_action.shortcut(), QKeySequence("Ctrl+Shift+P"))
@@ -324,6 +328,12 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertEqual(rows["Clone Repository"], QKeySequence("Ctrl+Shift+D").toString(
             QKeySequence.SequenceFormat.NativeText))
         self.assertEqual(rows["Open Repository Folder"], QKeySequence("Ctrl+Shift+O").toString(
+            QKeySequence.SequenceFormat.NativeText))
+        self.assertEqual(rows["Manage Repositories"], QKeySequence("F9").toString(
+            QKeySequence.SequenceFormat.NativeText))
+        self.assertEqual(rows["Remotes"], QKeySequence("Ctrl+R").toString(
+            QKeySequence.SequenceFormat.NativeText))
+        self.assertEqual(rows["Commit Staged"], QKeySequence("Ctrl+Enter").toString(
             QKeySequence.SequenceFormat.NativeText))
         for command, shortcut in (("Fetch", "Ctrl+F"), ("Push", "Ctrl+P"),
                                   ("Pull", "Ctrl+Shift+P"), ("Stage", "Ctrl+S"),
@@ -418,3 +428,301 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
             self.window.show_runtime()
             self.assertEqual(dialog.git_labels["Git Version"].text(), "git version test")
         dialog.close()
+    def test_profile_manager_scopes_search_register_add_and_remove(self):
+        from gitten.app import RepositoriesDialog
+        from PyQt6.QtWidgets import QMessageBox
+        from gitten.git_backend import GitRepository
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        w.open_repository(self.b.root); self.drain()
+        b = w.repository_registry.active_repository_id
+        p = w.profile_registry.add("Pythoine").profile_id
+        q = w.profile_registry.add("LinSpectacles").profile_id
+        w.profile_registry.set_membership(p, a, True)
+        w.profile_registry.set_membership(q, b, True)
+        w._select_profile(p)
+        self.assertIsNone(w.repository)
+        # Exercise the production manager entry point, including its signal wiring.
+        def exercise(dialog):
+            self.assertEqual(dialog.repository_list.count(), 1)
+            self.assertEqual(dialog._selected_id(), a)
+            self.assertEqual(dialog.remove_action.text(), "Remove from Profile")
+            dialog.search_edit.setText("Beta")
+            self.assertEqual(dialog.repository_list.count(), 0)
+            dialog.search_edit.clear()
+            with patch("gitten.app.QInputDialog.getItem",
+                       return_value=(f"Beta — {self.b.root}", True)):
+                dialog.add_registered_button.click()
+            self.assertEqual(dialog.repository_list.count(), 2)
+            self.assertEqual(dialog._selected_id(), b)
+            self.assertTrue(w.profile_registry.contains(b, p))
+            self.assertTrue(w.profile_registry.contains(b, q))
+            # A registered-but-unopened repository must become a profile member.
+            c = GitRepository.init(self.root / "Gamma")
+            with patch("gitten.app.QFileDialog.getExistingDirectory", return_value=str(c.root)), \
+                 patch("gitten.app.QInputDialog.getText", return_value=("Gamma", True)):
+                dialog.add_button.click()
+            c_record = w.repository_registry.find_folder(c.root)
+            self.assertTrue(w.profile_registry.contains(c_record.repository_id, p))
+            self.assertIsNone(w.repository)
+            self.assertEqual(dialog.repository_list.count(), 3)
+            dialog._populate(b)
+            with patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+                dialog.remove_action.trigger()
+            self.assertEqual(dialog.repository_list.count(), 2)
+            self.assertFalse(w.profile_registry.contains(b, p))
+            self.assertTrue(w.profile_registry.contains(b, q))
+            self.assertIsNotNone(w.repository_registry.get(b))
+            self.assertTrue((self.b.root / ".git").is_dir())
+            return RepositoriesDialog.DialogCode.Rejected
+        with patch.object(RepositoriesDialog, "exec", new=exercise):
+            w.show_repositories()
+        w._select_profile("")
+        dialog = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        self.assertEqual(dialog.repository_list.count(), 3)
+        self.assertEqual(dialog.remove_action.text(), "Remove from gitten")
+        self.assertFalse(hasattr(dialog, "add_registered_button"))
+        dialog.reject()
+
+    def test_profile_switch_restores_sessions_and_filters_both_recents(self):
+        from PyQt6.QtCore import Qt
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        w.open_repository(self.b.root); self.drain()
+        b = w.repository_registry.active_repository_id
+        p = w.profile_registry.add("Pythoine").profile_id
+        q = w.profile_registry.add("LinSpectacles").profile_id
+        w.profile_registry.set_membership(p, a, True)
+        w.profile_registry.set_membership(q, b, True)
+        w._rebuild_profile_menu()
+        def select(profile_id):
+            action = next(action for action in w.profile_action_group.actions()
+                          if action.data() == profile_id)
+            action.trigger()
+            self.drain()
+            self.assertEqual(w.profile_registry.active_profile_id, profile_id)
+            self.assertTrue(action.isChecked())
+        select(p)
+        self.assertIsNone(w.repository)
+        self.assertEqual(w.central_stack.currentWidget(), w.start_page)
+        self.assertEqual(w.start_repositories.count(), 1)
+        self.assertEqual(w.start_repositories.item(0).data(Qt.ItemDataRole.UserRole), a)
+        self.assertEqual(w.start_recent.count(), 1)
+        self.assertEqual(w.start_recent.item(0).data(Qt.ItemDataRole.UserRole), str(self.a.root))
+        self.assertEqual(w.recent_menu.actions()[0].text(), str(self.a.root))
+        self.assertNotIn(str(self.b.root), [x.text() for x in w.recent_menu.actions()])
+        self.assertFalse(w._open_registered_repository(b))
+        w._open_recent_repository(str(self.b.root))
+        self.assertIsNone(w.repository)
+        w.next_repository_action.trigger(); self.drain()
+        self.assertEqual(w.repository.root, self.a.root)
+        w.diff_view.setPlainText("OLD ALPHA DIFF")
+        select(q)
+        self.assertIsNone(w.repository)
+        self.assertNotIn("OLD ALPHA", w.diff_view.toPlainText())
+        self.assertEqual(w.history_list.count(), 0)
+        w.start_recent.itemDoubleClicked.emit(w.start_recent.item(0)); self.drain()
+        self.assertEqual(w.repository.root, self.b.root)
+        select(p)
+        self.assertEqual(w.repository.root, self.a.root)
+        select("")
+        self.assertEqual(w.repository.root, self.b.root)
+        self.assertEqual(w.start_repositories.count(), 2)
+        self.assertEqual(w.start_recent.count(), 2)
+        select(q)
+        w.close_repository()
+        select(p)
+        self.assertEqual(w.repository.root, self.a.root)
+        select(q)
+        self.assertIsNone(w.repository)
+        self.assertEqual(w.profile_registry.remembered_repository(q), "")
+        self.assertEqual(w.profile_registry.remembered_repository(p), a)
+
+    def test_profile_open_init_and_clone_auto_register(self):
+        from gitten.app import CloneRepositoryDialog
+        from gitten.git_backend import GitRepository
+        from PyQt6.QtWidgets import QMessageBox
+        w = self.window
+        p = w.profile_registry.add("Profile").profile_id
+        w._select_profile(p)
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        self.assertTrue(w.profile_registry.contains(a, p))
+        folder = self.root / "Initialised"
+        folder.mkdir()
+        with patch("gitten.app.QFileDialog.getExistingDirectory", return_value=str(folder)), \
+             patch.object(w, "_offer_initialised_repository_remote"):
+            w.initialize_repository()
+        self.drain()
+        self.assertEqual(GitRepository(folder).branch(), "main")
+        self.assertTrue(w.profile_registry.contains(w.repository_registry.active_repository_id, p))
+        clone = self.root / "Cloned"
+        with patch.object(CloneRepositoryDialog, "exec", return_value=CloneRepositoryDialog.DialogCode.Accepted), \
+             patch.object(CloneRepositoryDialog, "values", return_value=(str(self.b.root), clone)), \
+             patch.object(QMessageBox, "information"), patch.object(QMessageBox, "warning"):
+            w.clone_repository()
+            self.assertFalse(w.profile_menu.isEnabled())
+            self.assertTrue(w.git_process.waitForFinished(10000))
+            self.drain()
+        self.assertEqual(w.repository.root, clone)
+        self.assertTrue(w.profile_registry.contains(w.repository_registry.active_repository_id, p))
+        self.assertEqual(len(w.repository_registry.repositories), 3)
+        self.assertTrue(w.profile_menu.isEnabled())
+
+    def test_profile_membership_removal_and_deletion_reconcile_active_session(self):
+        from gitten.app import ProfilesDialog
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QMessageBox
+        w = self.window
+        w.open_repository(self.b.root); self.drain()
+        b = w.repository_registry.active_repository_id
+        p = w.profile_registry.add("Pythoine").profile_id
+        w._select_profile(p)
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        dialog = ProfilesDialog(w.profile_registry, w.repository_registry, w)
+        dialog.profiles_changed.connect(w._persist_profiles)
+        self.assertEqual(dialog.profile_list.item(0).text(), "All Repositories")
+        dialog.profile_list.setCurrentRow(0)
+        self.assertFalse(dialog.remove_button.isEnabled())
+        self.assertFalse(dialog.rename_button.isEnabled())
+        dialog.profile_list.setCurrentRow(1)
+        row = next(dialog.repository_list.item(i) for i in range(dialog.repository_list.count())
+                   if dialog.repository_list.item(i).data(Qt.ItemDataRole.UserRole) == a)
+        row.setCheckState(Qt.CheckState.Unchecked)
+        self.assertIsNone(w.repository)
+        self.assertEqual(w.profile_registry.remembered_repository(p), "")
+        self.assertIsNotNone(w.repository_registry.get(a))
+        with patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.remove_button.click()
+        self.drain()
+        self.assertEqual(w.profile_registry.active_profile_id, "")
+        self.assertEqual(w.repository_registry.active_repository_id, b)
+        self.assertEqual(w.repository.root, self.b.root)
+        self.assertTrue((self.a.root / ".git").is_dir())
+        dialog.reject()
+
+    def test_profile_preferences_migration_reload_and_unavailable_restore(self):
+        import json
+        from gitten.app import GittenWindow
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        w.open_repository(self.b.root); self.drain()
+        b = w.repository_registry.active_repository_id
+        p = w.profile_registry.add("Pythoine").profile_id
+        w.profile_registry.set_membership(p, a, True)
+        w._save_preferences()
+        data = json.loads(self.runtime.config_path.read_text())
+        data.pop("profile_last_repository_ids")
+        data["profile_registry_version"] = 1
+        data["active_profile_id"] = p
+        # Simulate 0.2.6 leaving unrelated Beta open while Pythoine is selected.
+        w.close(); self.app.processEvents()
+        self.runtime.config_path.write_text(json.dumps(data))
+        self.window = w = GittenWindow()
+        self.assertIsNone(w.repository)
+        self.assertEqual(w.profile_registry.remembered_repository(""), b)
+        self.assertEqual(w.profile_registry.remembered_repository(p), "")
+        w.open_repository(self.a.root); self.drain()
+        w.close(); self.app.processEvents()
+        self.window = w = GittenWindow(); self.drain()
+        self.assertEqual(w.repository.root, self.a.root)
+        self.assertEqual(w.profile_registry.active_profile_id, p)
+        self.assertEqual(w.profile_registry.remembered_repository(p), a)
+        w._select_profile(""); self.drain()
+        self.assertEqual(w.repository.root, self.b.root)
+        self.a.root.rename(self.root / "Moved Alpha")
+        w._select_profile(p)
+        self.assertIsNone(w.repository)
+        self.assertEqual(w.profile_registry.remembered_repository(p), "")
+        self.assertIsNotNone(w.repository_registry.get(a))
+        self.assertFalse(self.a.root.exists())
+
+    def test_profile_busy_guard_and_shared_recent_clear(self):
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        w.open_repository(self.b.root); self.drain()
+        p = w.profile_registry.add("Profile").profile_id
+        w.profile_registry.set_membership(p, a, True)
+        w._rebuild_profile_menu()
+        w._local_mutation_busy = True
+        w._update_repository_state()
+        self.assertFalse(w.profile_menu.isEnabled())
+        self.assertFalse(w.brand_logo.isEnabled())
+        w._select_profile(p)
+        self.assertEqual(w.profile_registry.active_profile_id, "")
+        self.assertEqual(w.repository.root, self.b.root)
+        w._local_mutation_busy = False
+        w._update_repository_state()
+        w._select_profile(p)
+        w.clear_recent_repositories()
+        self.assertEqual(w.recent_repositories, [str(self.b.root)])
+        self.assertEqual(len(w.repository_registry.repositories), 2)
+        self.assertEqual(w._profile_recent_paths(), [])
+
+
+    def test_profile_navigation_and_active_manager_removal(self):
+        from gitten.app import RepositoriesDialog
+        from gitten.git_backend import GitRepository
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QMessageBox
+        w = self.window
+        c = GitRepository.init(self.root / "Gamma")
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        w.open_repository(self.b.root); self.drain()
+        w.open_repository(c.root); self.drain()
+        c_id = w.repository_registry.active_repository_id
+        p = w.profile_registry.add("Profile").profile_id
+        w.profile_registry.set_membership(p, a, True)
+        w.profile_registry.set_membership(p, c_id, True)
+        w._select_profile(p)
+        w.next_repository_action.trigger(); self.drain()
+        self.assertEqual(w.repository.root, self.a.root)
+        w.show(); w.activateWindow(); w.diff_view.setFocus(); self.app.processEvents()
+        QTest.keyClick(w.diff_view, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
+        self.drain()
+        self.assertEqual(w.repository.root, c.root)
+        QTest.keyClick(w.diff_view, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier)
+        self.drain()
+        self.assertEqual(w.repository.root, self.a.root)
+        dialog = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        dialog.registry_changed.connect(w._persist_repository_registry)
+        self.assertTrue(dialog.remove_action.isEnabled())
+        with patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.remove_action.trigger()
+        self.assertIsNone(w.repository)
+        self.assertEqual(dialog.repository_list.count(), 1)
+        self.assertEqual(dialog._selected_id(), c_id)
+        self.assertIsNotNone(w.repository_registry.get(a))
+        self.assertEqual(w.profile_registry.remembered_repository(), "")
+        dialog.reject()
+
+    def test_both_commit_key_variants_still_commit_in_named_profile(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        w = self.window
+        p = w.profile_registry.add("Profile").profile_id
+        w._select_profile(p)
+        self.a.set_identity("Gitten QA", "qa@example.invalid", scope="local")
+        w.open_repository(self.a.root); self.drain()
+        w.show(); w.activateWindow()
+        for i, key, modifiers in (
+            (1, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier),
+            (2, Qt.Key.Key_Enter, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.KeypadModifier),
+        ):
+            (self.a.root / "change.txt").write_text(str(i))
+            self.a.stage("change.txt")
+            w.refresh_repository(); self.drain()
+            w.commit_message.setText(f"Profile commit {i}")
+            w.diff_view.setFocus(); self.app.processEvents()
+            self.assertTrue(w.commit_action.isEnabled())
+            QTest.keyClick(w.diff_view, key, modifiers)
+            self.drain()
+            self.assertEqual(len(self.a.history()), i)
+            self.assertEqual(w.profile_registry.active_profile_id, p)

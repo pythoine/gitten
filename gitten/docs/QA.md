@@ -1,3 +1,30 @@
+# gitten 0.2.7 — Profile completion QA
+
+- In All Repositories, verify global inventory, unchanged repository manager actions, global recents and registration-order navigation.
+- In a named profile, verify manager search and welcome inventory exclude nonmembers, both recents presentations show member paths only, and Ctrl+Up/Down skips unrelated registrations.
+- Add an already registered repository without browsing; register a new folder without opening; open, initialise and locally clone into a named profile. Verify deduplication and membership persistence.
+- Remove membership of an active or inactive repository; verify global registration, other memberships and files remain intact. Delete active profile and verify restoration of the independent All session.
+- Switch between named profiles and All using actual menu actions, verify per-profile remembered repository restoration, explicit close, empty/unavailable cases, stale UI clearing, busy guard and restart migration from 0.2.6.
+- Exercise standard Ctrl+Return and Ctrl+keypad Enter on actual local staged changes. Rerun all inherited tests, check launcher modes and manifest, and repeat checks on freshly extracted source.
+- Qualify native Qt interactions offscreen locally; desktop-specific visual appearance, Fedora/KDE/Wayland, AppImage and Windows executable qualification require the target environments.
+
+---
+
+# gitten 0.2.6 — Profiles/display/shortcut QA
+
+- Confirm the exact parent is the supplied manual 0.2.5 source and that its README edits survive except for the 0.2.6 version/features that must be documented.
+- Verify Profile persistence, unique profile names, explicit repository membership, active-profile persistence and pruning of registrations that are later removed.
+- Verify **All Repositories** is the implicit unfiltered profile; named Profiles filter the start-page registered-Repositories list and Ctrl+Up/Ctrl+Down navigation only. Recent Repositories remains global and unchanged.
+- Verify clicking the gitten logo opens the same Profile selector exposed under **Repository → Profile**, including **Manage Profiles…**. Profile membership operations must not open, scan, move, delete, reset or clean repository data.
+- Verify Repository menu order keeps Remotes… directly adjacent to Branches…, then a separator, Profile, a separator, Git Author Identity…, Remote Authentication….
+- Verify the toolbar left group is Open Repository… then Manage Repositories…; after the expanding spring, the right group is Refresh, Fetch, Pull, Push.
+- Verify shortcut mappings exactly: Manage Repositories… = F9; Remotes… = Ctrl+R; Refresh remains F5. Commit Staged registers both Ctrl+Enter and Ctrl+Return and the live Keyboard Shortcuts table displays Ctrl+Enter. Existing plain Enter in the commit-message field remains unchanged.
+- Verify Display Font is persisted and applied to Diff/conflict text; Word Wrap persists and switches those review surfaces between NoWrap and WidgetWidth. Default remains NoWrap for users without the new preference.
+- Verify titlebar is exactly app name plus version; repository identity remains in the in-window header.
+- Run all cumulative tests, static release checks, manifest validation, source ZIP re-extraction and executable-mode checks. Native Qt interaction remains a separate qualification when PyQt6 is unavailable.
+
+---
+
 # gitten 0.2.5 — Repository management and remote workflow QA
 
 - Verify File contains Recent Repositories followed immediately by Manage Repositories…, with no Repositories submenu or registered-repository radio entries.

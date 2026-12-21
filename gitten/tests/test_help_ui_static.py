@@ -15,7 +15,7 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_plain_numeric_version_identity(self) -> None:
         init_text = INIT.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "0.2.5"', init_text)
+        self.assertIn('APP_VERSION = "0.2.7"', init_text)
         self.assertNotIn("RELEASE_LABEL", init_text)
         self.assertNotIn("RELEASE_LABEL", self.text)
 
@@ -238,13 +238,13 @@ class HelpUiStaticTests(unittest.TestCase):
             'self.start_repositories = QListWidget(repositories_panel)',
             'start_outer.addLayout(inventories, 1)',
             'self.repo_path_label = QLabel("", repo_identity)',
-            'self.brand_logo = QLabel(brand_widget)',
+            'self.brand_logo = ClickableLabel(brand_widget)',
             'self.commit_message.textChanged.connect(self._update_commit_state)',
             'self.hunk_controls.setVisible(bool(count))',
             'QPushButton("Remove Repository Override", self)',
             '1  Inspect versions   →   2  Edit the Working File   →   3  Stage as Resolved',
             'QAction("Keyboard Shortcuts", self)',
-            'self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")',
+            'self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")',
             'splitter.addWidget(changes_page)',
             'splitter.addWidget(diff_page)',
             'splitter.addWidget(history_page)',
@@ -267,7 +267,7 @@ class HelpUiStaticTests(unittest.TestCase):
     def test_016_targeted_repository_ui_corrective(self) -> None:
         for marker in (
             'self.exit_action = QAction("Exit", self)',
-            'self.manage_repositories_action.setShortcut(QKeySequence("Ctrl+R"))',
+            'self.manage_repositories_action.setShortcut(QKeySequence("F9"))',
             'file_menu.addAction(self.manage_repositories_action)',
             'brand_layout.addWidget(self.brand_logo)',
         ):
@@ -287,7 +287,7 @@ class HelpUiStaticTests(unittest.TestCase):
             'QPushButton("Manage Repository", self)',
             'self.manage_menu.addAction("Rename Label…")',
             'self.manage_menu.addAction("Relink Folder…")',
-            'self.manage_menu.addAction("Remove from gitten")',
+            '"Remove from Profile" if self.profile_id else "Remove from gitten"',
             'actions.addWidget(self.buttons)',
             'self.search_edit.setPlaceholderText("Search repositories…")',
             'query not in f"{repository.name}\\n{repository.folder}".casefold()',
@@ -348,6 +348,55 @@ class HelpUiStaticTests(unittest.TestCase):
             self.assertIn(marker, about)
         self.assertNotIn('Configuration:', about)
         self.assertNotIn('[<a href=', about)
+
+    def test_026_profiles_display_toolbar_and_shortcuts(self) -> None:
+        for marker in (
+            'self.profile_registry = ProfileRegistry()',
+            'class ProfilesDialog(QDialog)',
+            'self.profile_menu = repo_menu.addMenu("Profile")',
+            'self.profile_menu.addAction("Manage Profiles…")',
+            'self.brand_logo = ClickableLabel(brand_widget)',
+            'self.brand_logo.clicked.connect(self._show_profile_menu_from_logo)',
+            '"profiles": self.profile_registry.serialise()',
+            '"active_profile_id": self.profile_registry.active_profile_id',
+            'QAction("Display Font…", self)',
+            'QAction("Word Wrap", self, checkable=True)',
+            'self.manage_repositories_action.setShortcut(QKeySequence("F9"))',
+            'self.remotes_action.setShortcut(QKeySequence("Ctrl+R"))',
+            'self.commit_action.setShortcuts([QKeySequence("Ctrl+Enter"), QKeySequence("Ctrl+Return")])',
+            'self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")',
+        ):
+            self.assertIn(marker, self.text)
+        self.assertNotIn('self.remotes_action.setShortcut(QKeySequence("Ctrl+Shift+R"))', self.text)
+        self.assertNotIn('self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")', self.text)
+
+        repository_menu = self.text.split('repo_menu = self.menuBar().addMenu("&Repository")', 1)[1].split(
+            'changes_menu = self.menuBar().addMenu("&Changes")', 1)[0]
+        self.assertIn(
+            'repo_menu.addAction(self.remotes_action)\n'
+            '        repo_menu.addAction(self.branches_action)\n'
+            '        repo_menu.addSeparator()\n'
+            '        self.profile_menu = repo_menu.addMenu("Profile")\n'
+            '        self._rebuild_profile_menu()\n'
+            '        repo_menu.addSeparator()\n'
+            '        repo_menu.addAction(self.identity_action)\n'
+            '        repo_menu.addAction(self.authentication_action)',
+            repository_menu,
+        )
+
+        toolbar = self.text.split('    def _build_toolbar(self) -> None:', 1)[1].split(
+            '    def _rebuild_recent_menu(self) -> None:', 1)[0]
+        ordered = [
+            'toolbar.addAction(self.open_action)',
+            'toolbar.addAction(self.manage_repositories_action)',
+            'toolbar.addWidget(spring)',
+            'toolbar.addAction(self.refresh_action)',
+            'toolbar.addAction(self.fetch_action)',
+            'toolbar.addAction(self.pull_action)',
+            'toolbar.addAction(self.push_action)',
+        ]
+        positions = [toolbar.index(marker) for marker in ordered]
+        self.assertEqual(positions, sorted(positions))
 
     def test_024_shortcut_remaps(self) -> None:
         for marker in (

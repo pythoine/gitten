@@ -1,3 +1,36 @@
+# gitten 0.2.7 — Surgical profile completion audit
+
+Parent: `gitten-0.2.6-source.zip`, SHA-256 `bfee32a1a809b6c102cc8419514f880ce551cfbddb78fb1ef7197a72328e73ac`. Manual README ancestor: `gitten-0.2.5-manual.zip`, SHA-256 `3e31652c112e8623149cc5e9aec4d1373665b9f27f890111c7788cd53eb63638`.
+
+The old profile filter covered the welcome register and navigation but not Manage Repositories, recents, activation or restoration. One membership predicate now defines each named profile's membership across these routes. The global registry remains authoritative for repository IDs, labels and folder pointers; neither duplicate registrations nor independent Git state are introduced. Profile registry schema 2 adds a map of last repository IDs keyed by profile ID (empty string denotes All Repositories), without changing the existing membership serialization. The 0.2.6 last path seeds All and seeds the selected named profile only when the existing registration is a member. Legacy configurations without a register still use the prior quiet startup path in All. Global removal prunes stale profile memberships and remembered IDs.
+
+Profile selection is blocked while local mutations or network operations are active. Session restoration uses the existing reset, exact-root validation and activation paths; the prior repository's async reads and watchers cannot continue updating a different repository. Removing membership does not unregister or touch files, and shared label/relink changes remain global by design. The shared path-based recent history is filtered rather than duplicated; clearing scoped entries also removes those entries from All and any other profile sharing them.
+
+Runtime code changes are restricted to the profile-related manager/dialog, preference persistence, repository activation/session transitions, recents and profile enablement in `app.py`, and the profile model in `repository_registry.py`. The underlying `RepositoryRegistry` class, Git backend, authentication, remote web routing, runtime paths, themes, assets, existing remote/branch/auth dialogs and toolbar/shortcut definitions remain unchanged. The manually edited README is preserved with only the new release number and profile-specific descriptions changed from 0.2.6.
+
+---
+
+# gitten 0.2.6 — surgical profile/display/shortcut audit
+
+Direct parent SHA-256: `3e31652c112e8623149cc5e9aec4d1373665b9f27f890111c7788cd53eb63638` (`gitten-0.2.5-manual.zip`).
+
+This release extends the existing non-Git `RepositoryRegistry` model with a separate `ProfileRegistry` containing only profile identity, display name and registered-repository IDs. Profile selection changes which already-registered records are presented/navigated; it does not instantiate `GitRepository` for inactive records and does not add filesystem or Git operations.
+
+The toolbar and Repository menu changes are QAction placement only. Refresh retains F5. Manage Repositories moves from Ctrl+R to F9; Remotes takes Ctrl+R. Commit keeps its existing callback and adds the second Qt key sequence needed for the ordinary Return key, alongside keypad Enter.
+
+Display Font and Word Wrap are application preferences only. The existing fixed-font/no-wrap presentation remains the default when no saved preference exists. Conflict text views consume the same display preferences but retain their existing read-only and Git semantics.
+
+The titlebar is reduced to application name/version as previously requested; current repository identity remains visible in the existing workspace header.
+
+Frozen backend hashes from the supplied parent:
+
+- `gitten/git_backend.py`: `8dafd549598845aed313a037ea8f31ed6995975e98a7ad477b09765eb1594628`
+- `gitten/github_auth.py`: `f7e3a821ee18c8105dedd9aebbc69cc77cc0d912cbdfdb31fc943c45b8e66c8b`
+
+No Git command semantics, remote-authentication logic, themes or artwork are changed.
+
+---
+
 # gitten 0.2.5 — scoped repository and remote workflow audit
 
 Direct parent SHA-256: `ea4abe5aa592530c13ffca062476814c257576693b59b46c4974b9b19476c02c`.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.2.5."""
+"""Static source-release checks for gitten 0.2.7."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.2.5"
+EXPECTED_VERSION = "0.2.7"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -292,13 +292,13 @@ def main() -> int:
         'self.start_recent = QListWidget(recent_panel)',
         'self.start_repositories = QListWidget(repositories_panel)',
         'self.repo_path_label = QLabel("", repo_identity)',
-        'self.brand_logo = QLabel(brand_widget)',
+        'self.brand_logo = ClickableLabel(brand_widget)',
         'self.commit_message.textChanged.connect(self._update_commit_state)',
         'self.hunk_controls.setVisible(bool(count))',
         'QPushButton("Remove Repository Override", self)',
         '1  Inspect versions   →   2  Edit the Working File   →   3  Stage as Resolved',
         'QAction("Keyboard Shortcuts", self)',
-        'self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")',
+        'self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")',
         'splitter.addWidget(changes_page)',
         'splitter.addWidget(diff_page)',
         'splitter.addWidget(history_page)',
@@ -324,7 +324,7 @@ def main() -> int:
         'QPushButton("Manage Repository", self)',
         'self.manage_menu.addAction("Rename Label…")',
         'self.manage_menu.addAction("Relink Folder…")',
-        'self.manage_menu.addAction("Remove from gitten")',
+        '"Remove from Profile" if self.profile_id else "Remove from gitten"',
         'actions.addWidget(self.buttons)',
         'self.search_edit.setPlaceholderText("Search repositories…")',
         'query not in f"{repository.name}\\n{repository.folder}".casefold()',
@@ -333,8 +333,8 @@ def main() -> int:
         if marker not in app_text:
             fail(f"0.2.2 registered-Repositories contract missing: {marker}")
     for marker in (
-        'self.manage_repositories_action.setShortcut(QKeySequence("Ctrl+R"))',
-        'records = self.repository_registry.repositories',
+        'self.manage_repositories_action.setShortcut(QKeySequence("F9"))',
+        'records = self._profile_repositories()',
         'self.exit_action = QAction("Exit", self)',
         'file_menu.addAction(self.refresh_action)\n        file_menu.addSeparator()\n        file_menu.addAction(self.exit_action)',
         'def resolve_repository(',
@@ -344,10 +344,57 @@ def main() -> int:
             fail(f"0.2.2 repository corrective contract missing: {marker}")
     for forbidden in ('self.repositories_menu =', 'self.repository_action_group ='):
         if forbidden in app_text:
-            fail(f"0.2.5 removed Repositories submenu contract remains: {forbidden}")
+            fail(f"0.2.6 removed Repositories submenu contract remains: {forbidden}")
     for forbidden in ('Ctrl+Alt+O', 'brand_name = QLabel("gitten", brand_widget)'):
         if forbidden in app_text:
             fail(f"0.2.2 superseded presentation remains: {forbidden}")
+    # 0.2.6 surgical profile/display/toolbar/shortcut scope.
+    for marker in (
+        'self.profile_registry = ProfileRegistry()',
+        'class ProfilesDialog(QDialog)',
+        'self.profile_menu = repo_menu.addMenu("Profile")',
+        'self.profile_menu.addAction("Manage Profiles…")',
+        'self.brand_logo.clicked.connect(self._show_profile_menu_from_logo)',
+        '"profiles": self.profile_registry.serialise()',
+        '"active_profile_id": self.profile_registry.active_profile_id',
+        'QAction("Display Font…", self)',
+        'QAction("Word Wrap", self, checkable=True)',
+        'self.remotes_action.setShortcut(QKeySequence("Ctrl+R"))',
+        'self.commit_action.setShortcuts([QKeySequence("Ctrl+Enter"), QKeySequence("Ctrl+Return")])',
+    ):
+        if marker not in app_text:
+            fail(f"0.2.6 profile/display/shortcut contract missing: {marker}")
+    if 'self.remotes_action.setShortcut(QKeySequence("Ctrl+Shift+R"))' in app_text:
+        fail("0.2.6 superseded Remotes shortcut remains")
+    if 'self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")' in app_text:
+        fail("0.2.6 titlebar must be app name and version only")
+    repository_menu = app_text.split('repo_menu = self.menuBar().addMenu("&Repository")', 1)[1].split(
+        'changes_menu = self.menuBar().addMenu("&Changes")', 1)[0]
+    required_repo_order = (
+        'repo_menu.addAction(self.remotes_action)\n'
+        '        repo_menu.addAction(self.branches_action)\n'
+        '        repo_menu.addSeparator()\n'
+        '        self.profile_menu = repo_menu.addMenu("Profile")\n'
+        '        self._rebuild_profile_menu()\n'
+        '        repo_menu.addSeparator()\n'
+        '        repo_menu.addAction(self.identity_action)\n'
+        '        repo_menu.addAction(self.authentication_action)'
+    )
+    if required_repo_order not in repository_menu:
+        fail("0.2.6 Repository menu profile placement changed")
+    ordered_toolbar = [
+        'toolbar.addAction(self.open_action)',
+        'toolbar.addAction(self.manage_repositories_action)',
+        'toolbar.addWidget(spring)',
+        'toolbar.addAction(self.refresh_action)',
+        'toolbar.addAction(self.fetch_action)',
+        'toolbar.addAction(self.pull_action)',
+        'toolbar.addAction(self.push_action)',
+    ]
+    toolbar_positions = [toolbar_body.find(value) for value in ordered_toolbar]
+    if any(position < 0 for position in toolbar_positions) or toolbar_positions != sorted(toolbar_positions):
+        fail("0.2.6 toolbar action order changed")
+
     shortcuts_body = app_text.split('    def show_shortcuts(self) -> None:', 1)[1].split('    def show_terminology(self) -> None:', 1)[0]
     for marker in ('dialog.setObjectName("keyboardShortcutsDialog")', 'dialog.setModal(False)',
                    'dialog.resize(700, 560)', 'search.setPlaceholderText("Search commands or shortcuts")',
@@ -392,15 +439,15 @@ def main() -> int:
                    'prompt.addButton("Open Branches…", QMessageBox.ButtonRole.AcceptRole)',
                    'self.show_branches()'):
         if marker not in app_text:
-            fail(f"0.2.5 actionable Pull contract missing: {marker}")
+            fail(f"0.2.6 actionable Pull contract missing: {marker}")
     remotes_constructor = app_text.split('class RemotesDialog(QDialog):', 1)[1].split(
         '    def selected_remote', 1)[0]
     if 'row.addWidget(buttons)' not in remotes_constructor or 'layout.addWidget(buttons)' in remotes_constructor:
-        fail("0.2.5 Remotes Close button is not on the action row")
+        fail("0.2.6 Remotes Close button is not on the action row")
     manager_constructor = app_text.split('class RepositoriesDialog(QDialog):', 1)[1].split(
         '    def _project_text', 1)[0]
     if 'actions.addWidget(self.buttons)' not in manager_constructor or 'root.addWidget(self.buttons)' in manager_constructor:
-        fail("0.2.5 Manage Repositories Open/Close buttons are not on the action row")
+        fail("0.2.6 Manage Repositories Open/Close buttons are not on the action row")
     if ('git_version_action' in app_text or 'def show_git_version(' in app_text
             or app_text.count('QKeySequence("Ctrl+Shift+O")') != 1
             or app_text.count('QKeySequence("Ctrl+Shift+D")') != 1):
@@ -511,7 +558,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.2.5 release checks: PASS")
+    print("gitten 0.2.7 release checks: PASS")
     return 0
 
 if __name__ == "__main__":
