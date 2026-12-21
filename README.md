@@ -28,7 +28,7 @@ The normal supported workflow can be completed graphically: inspect changes, sta
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/pythoine/.github/main/screenshots/gitten/screenshot-gitten-launcher.png" alt="Launcher" width="400"/>
-  <img src="https://raw.githubusercontent.com/pythoine/.github/main/screenshots/gitten/screenshot-gitten-repository.png" alt="repository" width="400"/>
+  <img src="https://raw.githubusercontent.com/pythoine/.github/main/screenshots/gitten/screenshot-gitten-repository.png" alt="Repository" width="400"/>
 </p>
 
 ## Highlights
