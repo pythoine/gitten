@@ -1,3 +1,17 @@
+# gitten 0.2.8 — Surgical scope audit
+
+Direct parent SHA-256: `f557badfefacc05a6a904405672893e3e73e16a9d0f758be93522daf587772d0` (gitten-0.2.7-source.zip).
+
+Only app.py and the ProfileRegistry presentation helper change at runtime, apart from version metadata. The existing global register and profile storage remain unchanged. Sorted profiles are an ordered projection of existing records; cycling follows that projection with All Repositories first. The existing session selector, restore, reset and Git operations are reused unchanged. Arrow alternatives and profile Tab actions use native QAction dispatch through the existing workspace-local ShortcutOverride guard. No global event filter is added; unrelated dialog text navigation remains native.
+
+The repository manager keeps its existing row and registration behaviour; the one new dropdown action invokes the existing Add Registered operation under the agreed wording. The named-profile manager button stays enabled with no selection; selection-dependent actions remain disabled. The global manager retains its prior actions and selection guards.
+
+The titlebar restores the active GitRepository name before the existing app/version identity. View is reordered only. The shortcut inventory queries action.shortcuts(), rather than action.shortcut(), and discovers registered window actions through action-owned category metadata rather than separately listing command names or key sequences. It displays a single row per action, with all assigned alternatives separated by a slash and independently searchable. QAction.changed updates known assignments in the open dialog via a dialog-owned timer; newly registered actions are rediscovered whenever the dialog is opened or invoked again.
+
+The Git backend, GitHub authentication, runtime paths, remote-web routing, repository storage, theme assets, logo, toolbar, branch/remotes/auth dialogs, packaging shape and existing functionality are preserved. The public README is edited only to reflect the agreed corrections. Changes to older release-check assertions reverse only the specifically superseded primary-only shortcut and titlebar requirements.
+
+---
+
 # gitten 0.2.7 — Surgical profile completion audit
 
 Parent: `gitten-0.2.6-source.zip`, SHA-256 `bfee32a1a809b6c102cc8419514f880ce551cfbddb78fb1ef7197a72328e73ac`. Manual README ancestor: `gitten-0.2.5-manual.zip`, SHA-256 `3e31652c112e8623149cc5e9aec4d1373665b9f27f890111c7788cd53eb63638`.

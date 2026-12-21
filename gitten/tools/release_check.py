@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.2.7."""
+"""Static source-release checks for gitten 0.2.8."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.2.7"
+EXPECTED_VERSION = "0.2.8"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -364,10 +364,22 @@ def main() -> int:
     ):
         if marker not in app_text:
             fail(f"0.2.6 profile/display/shortcut contract missing: {marker}")
+    for marker in (
+        'self.previous_profile_action.setShortcut(QKeySequence("Ctrl+Shift+Tab"))',
+        'self.next_profile_action.setShortcut(QKeySequence("Ctrl+Tab"))',
+        'self.profiles.ordered_profiles()',
+        'self.profile_registry.ordered_profiles()',
+        'self.add_to_profile_action = self.manage_menu.addAction("Add to Profile…")',
+        'for sequence in action.shortcuts()',
+    ):
+        if marker not in app_text:
+            fail(f"0.2.8 agreed corrective missing: {marker}")
+    if 'QPushButton("Add Registered…"' in app_text or 'action.shortcut().toString(' in app_text:
+        fail("0.2.8 superseded separate button or primary-only shortcut discovery remains")
     if 'self.remotes_action.setShortcut(QKeySequence("Ctrl+Shift+R"))' in app_text:
         fail("0.2.6 superseded Remotes shortcut remains")
-    if 'self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")' in app_text:
-        fail("0.2.6 titlebar must be app name and version only")
+    if 'self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")' not in app_text:
+        fail("0.2.8 active repository titlebar missing")
     repository_menu = app_text.split('repo_menu = self.menuBar().addMenu("&Repository")', 1)[1].split(
         'changes_menu = self.menuBar().addMenu("&Changes")', 1)[0]
     required_repo_order = (
@@ -399,9 +411,9 @@ def main() -> int:
     for marker in ('dialog.setObjectName("keyboardShortcutsDialog")', 'dialog.setModal(False)',
                    'dialog.resize(700, 560)', 'search.setPlaceholderText("Search commands or shortcuts")',
                    'category.setObjectName("keyboardShortcutsMenu")',
-                   'table = QTableWidget(len(rows), 2, dialog)', 'table.setAlternatingRowColors(True)',
+                   'table = QTableWidget(0, 2, dialog)', 'table.setAlternatingRowColors(True)',
                    'table.setHorizontalHeaderLabels(["Command", "Shortcut"])',
-                   'shortcut_query_matches(query, shortcut_tokens_value)', 'dialog.show()'):
+                   'shortcut_query_matches(query, tokens)', 'dialog.show()'):
         if marker not in shortcuts_body:
             fail(f"0.2.2 Nuxpad shortcut-dialog transplant missing: {marker}")
     for theme in ("dark", "light"):
@@ -413,8 +425,8 @@ def main() -> int:
             or 'row.addWidget(buttons)' not in branch_constructor
             or 'self.upstream_button.setMenu(self.upstream_menu)' not in branch_constructor):
         fail("0.2.2 Branches single-row corrective contract failed")
-    for marker in ('self.previous_repository_action.setShortcut(QKeySequence("Ctrl+Up"))',
-                   'self.next_repository_action.setShortcut(QKeySequence("Ctrl+Down"))',
+    for marker in ('self.previous_repository_action.setShortcuts([QKeySequence("Ctrl+Up"), QKeySequence("Ctrl+Left")])',
+                   'self.next_repository_action.setShortcuts([QKeySequence("Ctrl+Down"), QKeySequence("Ctrl+Right")])',
                    '("Git Version", self._git_version_text())'):
         if marker not in app_text:
             fail(f"0.2.2 requested shortcut/runtime contract missing: {marker}")
@@ -558,7 +570,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.2.7 release checks: PASS")
+    print("gitten 0.2.8 release checks: PASS")
     return 0
 
 if __name__ == "__main__":

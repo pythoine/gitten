@@ -1,3 +1,14 @@
+# gitten 0.2.8 — Scoped corrective QA
+
+- Verify the same case-insensitive profile order in the shared menu and management list; All Repositories remains first; rename reorders while retaining the same active profile and repository.
+- Exercise actual Ctrl+Tab and Ctrl+Shift+Tab (including Qt Backtab), forward/backward wrapping and restored per-profile repository sessions, with empty and busy states. Exercise both arrow alternatives across workspace controls without wrapping repository boundaries or hijacking dialog text editing.
+- Verify the named-profile manager dropdown exactly, no separate add-registered button, available Add to Profile… with empty inventory and disabled selection-dependent actions. Verify existing named/global registration and remove operations.
+- Verify the active repository titlebar during open, close and profile switch; verify exact View order and existing menu/toolbar/shortcut contracts.
+- Independently enumerate assigned Qt action bindings and compare with the dialog; search each alternative and reject mixed tokens from different alternatives. Add a synthetic menu and registered window action, confirm both are discovered; change an alternative while open and confirm the displayed/searchable bindings refresh.
+- Rerun exact parent and candidate cumulative suites, native offscreen Qt interactions, static release gates, source manifest, ZIP CRC and executable flags on fresh extraction. Fedora/KDE visual qualification is separate from offscreen Qt QA.
+
+---
+
 # gitten 0.2.7 — Profile completion QA
 
 - In All Repositories, verify global inventory, unchanged repository manager actions, global recents and registration-order navigation.

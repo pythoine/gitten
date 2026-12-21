@@ -155,6 +155,10 @@ class ProfileRegistry:
     def profiles(self) -> tuple[ProfileRecord, ...]:
         return tuple(self._profiles)
 
+    def ordered_profiles(self) -> tuple[ProfileRecord, ...]:
+        """Presentation/cycling order only; storage and membership remain unchanged."""
+        return tuple(sorted(self._profiles, key=lambda profile: (profile.name.casefold(), profile.profile_id)))
+
     @property
     def active_profile_id(self) -> str:
         return self._active_profile_id

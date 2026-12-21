@@ -1,3 +1,18 @@
+# gitten 0.2.8 — Profile ordering, navigation and presentation corrections
+
+Direct parent: exact `gitten-0.2.7-source.zip` SHA-256 `f557badfefacc05a6a904405672893e3e73e16a9d0f758be93522daf587772d0`.
+
+- All Repositories stays first; named profiles are sorted case-insensitively in the shared selector, Manage Profiles and wrap-around cycling. Stored profile order, membership and session data are untouched.
+- Previous Repository: Ctrl+Up / Ctrl+Left. Next Repository: Ctrl+Down / Ctrl+Right. Existing repository boundaries are retained. Previous Profile: Ctrl+Shift+Tab. Next Profile: Ctrl+Tab. New profile shortcuts use existing safe, profile-scoped session restoration and busy guards.
+- Move the former Add Registered… button into the named-profile Manage Repository dropdown as Add to Profile…, immediately below the new separator and above Remove from Profile. Available even in an empty profile; All Repositories remains unchanged.
+- Restore the active-repository / application / version titlebar, or application / version alone when closed.
+- View menu order: Focus Changes, Focus Diff, Focus History; separator; Word Wrap, Display Font…; separator; Theme.
+- Fix the dynamic shortcut inventory: discover all QAction bindings (including alternative sequences), enumerate menu actions and window-registered actions without a separate command list, and search each alternative independently. Preserve the existing searchable modeless dialog and menu categories. Known action binding changes refresh while the dialog is open.
+
+No unrelated features, Git command changes, profile persistence changes, toolbar changes, branch/remotes or authentication redesign.
+
+---
+
 # gitten 0.2.7 — Complete repository profile scoping
 
 Direct parent: exact `gitten-0.2.6-source.zip` SHA-256 `bfee32a1a809b6c102cc8419514f880ce551cfbddb78fb1ef7197a72328e73ac`.

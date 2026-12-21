@@ -86,7 +86,7 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertNotIn("OLD", self.window.diff_view.toPlainText())
         self.assertEqual(self.window.diff_title.text(), "Diff")
         self.assertEqual(self.window.commit_message.text(), "")
-        self.assertEqual(self.window.windowTitle(), f"gitten {APP_VERSION}")
+        self.assertEqual(self.window.windowTitle(), f"{self.b.name} — gitten {APP_VERSION}")
         self.drain()
         self.assertEqual(self.window.diff_view.toPlainText(), "Working tree clean.")
         self.assertEqual(len(self.window.repository_registry.repositories), 2)
@@ -333,8 +333,9 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
             QKeySequence.SequenceFormat.NativeText))
         self.assertEqual(rows["Remotes"], QKeySequence("Ctrl+R").toString(
             QKeySequence.SequenceFormat.NativeText))
-        self.assertEqual(rows["Commit Staged"], QKeySequence("Ctrl+Enter").toString(
-            QKeySequence.SequenceFormat.NativeText))
+        self.assertEqual(rows["Commit Staged"], " / ".join(
+            sequence.toString(QKeySequence.SequenceFormat.NativeText)
+            for sequence in self.window.commit_action.shortcuts()))
         for command, shortcut in (("Fetch", "Ctrl+F"), ("Push", "Ctrl+P"),
                                   ("Pull", "Ctrl+Shift+P"), ("Stage", "Ctrl+S"),
                                   ("Stage All", "Ctrl+Shift+S")):
@@ -453,7 +454,7 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
             dialog.search_edit.clear()
             with patch("gitten.app.QInputDialog.getItem",
                        return_value=(f"Beta — {self.b.root}", True)):
-                dialog.add_registered_button.click()
+                dialog.add_to_profile_action.trigger()
             self.assertEqual(dialog.repository_list.count(), 2)
             self.assertEqual(dialog._selected_id(), b)
             self.assertTrue(w.profile_registry.contains(b, p))
@@ -726,3 +727,200 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
             self.drain()
             self.assertEqual(len(self.a.history()), i)
             self.assertEqual(w.profile_registry.active_profile_id, p)
+
+    def test_028_profile_order_menu_dialog_and_actual_cycling(self):
+        from gitten import APP_VERSION
+        from gitten.app import ProfilesDialog
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        w = self.window
+        z = w.profile_registry.add("zeta").profile_id
+        a = w.profile_registry.add("Alpha").profile_id
+        m = w.profile_registry.add("middle").profile_id
+        w._persist_profiles()
+        self.assertEqual([x.name for x in w.profile_registry.profiles], ["zeta", "Alpha", "middle"])
+        self.assertEqual([x.text() for x in w.profile_action_group.actions()],
+                         ["All Repositories", "Alpha", "middle", "zeta"])
+        self.assertTrue(w.profile_registry.rename(m, "beta"))
+        w._persist_profiles()
+        self.assertEqual([x.text() for x in w.profile_action_group.actions()],
+                         ["All Repositories", "Alpha", "beta", "zeta"])
+        dialog = ProfilesDialog(w.profile_registry, w.repository_registry, w)
+        self.assertEqual([dialog.profile_list.item(i).text() for i in range(dialog.profile_list.count())],
+                         ["All Repositories", "Alpha", "beta", "zeta"])
+        dialog.reject()
+        w.open_repository(self.a.root); self.drain()
+        w._select_profile(a)
+        w.open_repository(self.b.root); self.drain()
+        w._select_profile("")
+        self.drain()
+        w.show(); w.activateWindow(); self.app.processEvents()
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        shift = Qt.KeyboardModifier.ShiftModifier
+        def cycle(key, mods, expected):
+            control = w.diff_view if w.repository else w.start_repositories
+            control.setFocus(); self.app.processEvents()
+            QTest.keyClick(control, key, mods)
+            self.drain()
+            self.assertEqual(w.profile_registry.active_profile_id, expected)
+        cycle(Qt.Key.Key_Tab, ctrl, a)
+        self.assertEqual(w.repository.root, self.b.root)
+        self.assertEqual(w.windowTitle(), f"{self.b.name} — gitten {APP_VERSION}")
+        cycle(Qt.Key.Key_Tab, ctrl, m)
+        self.assertIsNone(w.repository)
+        self.assertEqual(w.windowTitle(), f"gitten {APP_VERSION}")
+        cycle(Qt.Key.Key_Tab, ctrl, z)
+        cycle(Qt.Key.Key_Tab, ctrl, "")
+        self.assertEqual(w.repository.root, self.a.root)
+        cycle(Qt.Key.Key_Tab, ctrl | shift, z)
+        cycle(Qt.Key.Key_Backtab, ctrl | shift, m)
+        cycle(Qt.Key.Key_Tab, ctrl | shift, a)
+        self.assertEqual(w.repository.root, self.b.root)
+        self.assertTrue(w.profile_registry.rename(a, "Zulu"))
+        w._persist_profiles()
+        self.assertEqual(w.profile_registry.active_profile_id, a)
+        self.assertEqual(w.repository.root, self.b.root)
+        self.assertEqual([x.text() for x in w.profile_action_group.actions()],
+                         ["All Repositories", "beta", "zeta", "Zulu"])
+        self.assertEqual(w.profile_action_group.checkedAction().data(), a)
+        w.close_repository()
+        self.assertEqual(w.windowTitle(), f"gitten {APP_VERSION}")
+
+    def test_028_arrow_alternatives_and_dialog_isolation(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QLineEdit
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        w.open_repository(self.b.root); self.drain()
+        w.show(); w.activateWindow(); self.app.processEvents()
+        for control in (w.diff_view, w.commit_message, w.changes_tree, w.history_list, w.branch_combo):
+            control.setFocus(); self.app.processEvents()
+            QTest.keyClick(control, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier); self.drain()
+            self.assertEqual(w.repository.root, self.a.root)
+            QTest.keyClick(control, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier); self.drain()
+            self.assertEqual(w.repository.root, self.a.root)
+            QTest.keyClick(control, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier); self.drain()
+            self.assertEqual(w.repository.root, self.b.root)
+        p = w.profile_registry.add("Profile").profile_id
+        w._persist_profiles()
+        w.show_shortcuts()
+        dialog = w.shortcuts_dialog
+        search = dialog.findChild(QLineEdit)
+        search.setText("alpha beta")
+        search.setFocus()
+        search.setCursorPosition(len(search.text()))
+        self.app.processEvents()
+        QTest.keyClick(search, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+        self.assertLess(search.cursorPosition(), len(search.text()))
+        QTest.keyClick(search, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
+        self.drain()
+        self.assertEqual(w.profile_registry.active_profile_id, "")
+        self.assertEqual(w.repository.root, self.b.root)
+        dialog.close()
+        w._select_profile(p)
+        w._local_mutation_busy = True
+        w._update_repository_state()
+        self.assertFalse(w.previous_profile_action.isEnabled())
+        self.assertFalse(w.next_profile_action.isEnabled())
+        w._local_mutation_busy = False
+        w._update_repository_state()
+
+    def test_028_add_to_profile_menu_available_even_when_empty(self):
+        from gitten.app import RepositoriesDialog
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        w.open_repository(self.b.root); self.drain()
+        p = w.profile_registry.add("Empty").profile_id
+        w._select_profile(p)
+        dialog = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        self.assertEqual(dialog.repository_list.count(), 0)
+        self.assertTrue(dialog.manage_button.isEnabled())
+        self.assertFalse(dialog.rename_action.isEnabled())
+        self.assertFalse(dialog.relink_action.isEnabled())
+        self.assertFalse(dialog.remove_action.isEnabled())
+        self.assertTrue(dialog.add_to_profile_action.isEnabled())
+        self.assertFalse(hasattr(dialog, "add_registered_button"))
+        self.assertEqual([a.text() if not a.isSeparator() else "|" for a in dialog.manage_menu.actions()],
+                         ["Rename Label…", "Relink Folder…", "|", "Add to Profile…", "Remove from Profile"])
+        with patch("gitten.app.QInputDialog.getItem", return_value=(f"Alpha — {self.a.root}", True)):
+            dialog.add_to_profile_action.trigger()
+        self.assertEqual(dialog.repository_list.count(), 1)
+        self.assertTrue(dialog.rename_action.isEnabled())
+        dialog.reject()
+
+    def test_028_view_order_and_dynamic_every_binding(self):
+        from PyQt6.QtGui import QAction, QKeySequence
+        from PyQt6.QtWidgets import QLineEdit, QComboBox
+        w = self.window
+        view = next(action.menu() for action in w.menuBar().actions()
+                    if action.text().replace("&", "") == "View")
+        self.assertEqual([a.text() if not a.isSeparator() else "|" for a in view.actions()],
+                         ["Focus Changes", "Focus Diff", "Focus History", "|",
+                          "Word Wrap", "Display Font…", "|", "Theme"])
+        dynamic = QAction("Dynamic QA", w)
+        dynamic.setShortcuts([QKeySequence("F6"), QKeySequence("Ctrl+Alt+J")])
+        view.addAction(dynamic)
+        hidden = QAction("Registered QA", w)
+        hidden.setShortcut(QKeySequence("F7"))
+        hidden.setProperty("shortcutMenu", "Repository")
+        w.addAction(hidden)
+        w.show_shortcuts()
+        dialog = w.shortcuts_dialog
+        table = dialog.table
+        search = dialog.findChild(QLineEdit)
+        category = dialog.findChild(QComboBox, "keyboardShortcutsMenu")
+        def binding(command):
+            return next(table.item(i, 1).text() for i in range(table.rowCount())
+                        if table.item(i, 0).text() == command)
+        def visible():
+            return [table.item(i, 0).text() for i in range(table.rowCount())
+                    if not table.isRowHidden(i)]
+        def native(keys):
+            return " / ".join(QKeySequence(k).toString(QKeySequence.SequenceFormat.NativeText) for k in keys)
+        self.assertEqual(binding("Previous Repository"), native(["Ctrl+Up", "Ctrl+Left"]))
+        self.assertEqual(binding("Next Repository"), native(["Ctrl+Down", "Ctrl+Right"]))
+        self.assertEqual(binding("Previous Profile"), native(["Ctrl+Shift+Tab"]))
+        self.assertEqual(binding("Next Profile"), native(["Ctrl+Tab"]))
+        self.assertEqual(binding("Commit Staged"), native(["Ctrl+Enter", "Ctrl+Return"]))
+        self.assertEqual(binding("Dynamic QA"), native(["F6", "Ctrl+Alt+J"]))
+        # Independently enumerate actual menu and registered window actions,
+        # so a missing primary or alternative in the discovery implementation fails.
+        actions = set(w.actions())
+        def walk(menu):
+            for action in menu.actions():
+                if action.menu() is not None:
+                    walk(action.menu())
+                elif not action.isSeparator():
+                    actions.add(action)
+        for menu_action in w.menuBar().actions():
+            walk(menu_action.menu())
+        expected = {}
+        for action in actions:
+            keys = [sequence.toString(QKeySequence.SequenceFormat.NativeText)
+                    for sequence in action.shortcuts() if not sequence.isEmpty()]
+            label = action.text().replace("&", "").replace("…", "").strip()
+            if keys and label:
+                expected[label] = " / ".join(dict.fromkeys(keys))
+        self.assertEqual({table.item(i, 0).text(): table.item(i, 1).text()
+                          for i in range(table.rowCount())}, expected)
+        search.setText("left ctrl")
+        self.assertEqual(visible(), ["Previous Repository"])
+        search.setText("up left")
+        self.assertEqual(visible(), [])
+        search.setText("return ctrl")
+        self.assertEqual(visible(), ["Commit Staged"])
+        search.setText("alt j")
+        self.assertEqual(visible(), ["Dynamic QA"])
+        dynamic.setShortcuts([QKeySequence("F6"), QKeySequence("Ctrl+Alt+K")])
+        self.app.processEvents()
+        self.assertEqual(binding("Dynamic QA"), native(["F6", "Ctrl+Alt+K"]))
+        self.assertEqual(visible(), [])
+        search.setText("alt k")
+        self.assertEqual(visible(), ["Dynamic QA"])
+        search.clear()
+        category.setCurrentText("Repository")
+        self.assertIn("Registered QA", visible())
+        self.assertIn("Next Profile", visible())
+        self.assertNotIn("Next Repository", visible())
+        dialog.close()

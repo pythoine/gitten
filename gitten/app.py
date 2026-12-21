@@ -1455,15 +1455,15 @@ class RepositoriesDialog(QDialog):
         self.manage_menu = QMenu(self.manage_button)
         self.rename_action = self.manage_menu.addAction("Rename Label…")
         self.relink_action = self.manage_menu.addAction("Relink Folder…")
+        if self.profile_id:
+            self.manage_menu.addSeparator()
+            self.add_to_profile_action = self.manage_menu.addAction("Add to Profile…")
+            self.add_to_profile_action.triggered.connect(self._add_registered)
         self.remove_action = self.manage_menu.addAction(
             "Remove from Profile" if self.profile_id else "Remove from gitten"
         )
         self.manage_button.setMenu(self.manage_menu)
         actions.addWidget(self.add_button)
-        if self.profile_id:
-            self.add_registered_button = QPushButton("Add Registered…", self)
-            self.add_registered_button.clicked.connect(self._add_registered)
-            actions.addWidget(self.add_registered_button)
         actions.addWidget(self.manage_button)
         actions.addStretch(1)
 
@@ -1522,7 +1522,7 @@ class RepositoriesDialog(QDialog):
         repository = self._selected_repository()
         selected = repository is not None
         active = selected and repository.repository_id == self.registry.active_repository_id
-        self.manage_button.setEnabled(selected)
+        self.manage_button.setEnabled(selected or bool(self.profile_id))
         self.rename_action.setEnabled(selected)
         self.relink_action.setEnabled(selected and not active)
         self.remove_action.setEnabled(selected and (bool(self.profile_id) or not active))
@@ -1580,12 +1580,12 @@ class RepositoriesDialog(QDialog):
         candidates = [record for record in self.registry.repositories
                       if not self.profiles.contains(record.repository_id, self.profile_id)]
         if not candidates:
-            QMessageBox.information(self, app_dialog_title("Add Registered Repository"),
+            QMessageBox.information(self, app_dialog_title("Add to Profile"),
                                     "All registered repositories already belong to this profile.")
             return
         labels = [f"{record.name} — {record.folder}" for record in candidates]
         label, accepted = QInputDialog.getItem(
-            self, app_dialog_title("Add Registered Repository"),
+            self, app_dialog_title("Add to Profile"),
             "Repository:", labels, 0, False,
         )
         if accepted and label in labels:
@@ -1745,7 +1745,7 @@ class ProfilesDialog(QDialog):
         all_item.setData(self.PROFILE_ID_ROLE, "")
         self.profile_list.addItem(all_item)
         selected_item = all_item if not selected_id else None
-        for profile in self.profiles.profiles:
+        for profile in self.profiles.ordered_profiles():
             item = QListWidgetItem(profile.name)
             item.setData(self.PROFILE_ID_ROLE, profile.profile_id)
             self.profile_list.addItem(item)
@@ -1859,10 +1859,13 @@ class RepositoryShortcutFilter(QObject):
     Never install this on QApplication: native dialogs and unrelated windows
     must not enter repository-specific Python shortcut handling.
     """
-    def __init__(self, previous: QAction, next_action: QAction, parent: QObject) -> None:
+    def __init__(self, previous: QAction, next_action: QAction, parent: QObject,
+                 *, previous_profile: QAction, next_profile: QAction) -> None:
         super().__init__(parent)
         self._previous = previous
         self._next = next_action
+        self._previous_profile = previous_profile
+        self._next_profile = next_profile
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         # A ShortcutOverride type alone does not guarantee a QKeyEvent wrapper.
@@ -1870,14 +1873,21 @@ class RepositoryShortcutFilter(QObject):
         if not isinstance(event, QKeyEvent):
             return False
         try:
-            if (event.type() != QEvent.Type.ShortcutOverride
-                    or event.modifiers() != Qt.KeyboardModifier.ControlModifier):
+            if event.type() != QEvent.Type.ShortcutOverride:
                 return False
             key = event.key()
-            if key == Qt.Key.Key_Up:
+            modifiers = event.modifiers()
+            ctrl = Qt.KeyboardModifier.ControlModifier
+            shift = Qt.KeyboardModifier.ShiftModifier
+            if modifiers == ctrl and key in (Qt.Key.Key_Up, Qt.Key.Key_Left):
                 action = self._previous
-            elif key == Qt.Key.Key_Down:
+            elif modifiers == ctrl and key in (Qt.Key.Key_Down, Qt.Key.Key_Right):
                 action = self._next
+            elif modifiers == ctrl and key == Qt.Key.Key_Tab:
+                action = self._next_profile
+            elif (modifiers == (ctrl | shift) and key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab)
+                  or modifiers == ctrl and key == Qt.Key.Key_Backtab):
+                action = self._previous_profile
             else:
                 return False
             if not action.isEnabled():
@@ -2396,7 +2406,8 @@ class GittenWindow(QMainWindow):
         # Scope override handling to stable main-workspace input controls only.
         # The normal QAction shortcuts continue to work elsewhere in this window.
         self._repository_shortcut_filter = RepositoryShortcutFilter(
-            self.previous_repository_action, self.next_repository_action, self)
+            self.previous_repository_action, self.next_repository_action, self,
+            previous_profile=self.previous_profile_action, next_profile=self.next_profile_action)
         views = (self.start_recent, self.start_repositories, self.changes_tree,
                  self.diff_view, self.history_list, self.history_files)
         for view in views:
@@ -2422,13 +2433,25 @@ class GittenWindow(QMainWindow):
         self.manage_repositories_action.setShortcut(QKeySequence("F9"))
         self.manage_repositories_action.triggered.connect(self.show_repositories)
         self.previous_repository_action = QAction("Previous Repository", self)
-        self.previous_repository_action.setShortcut(QKeySequence("Ctrl+Up"))
+        self.previous_repository_action.setShortcuts([QKeySequence("Ctrl+Up"), QKeySequence("Ctrl+Left")])
+        self.previous_repository_action.setProperty("shortcutMenu", "File")
         self.previous_repository_action.triggered.connect(lambda: self._navigate_repository(-1))
         self.addAction(self.previous_repository_action)
         self.next_repository_action = QAction("Next Repository", self)
-        self.next_repository_action.setShortcut(QKeySequence("Ctrl+Down"))
+        self.next_repository_action.setShortcuts([QKeySequence("Ctrl+Down"), QKeySequence("Ctrl+Right")])
+        self.next_repository_action.setProperty("shortcutMenu", "File")
         self.next_repository_action.triggered.connect(lambda: self._navigate_repository(1))
         self.addAction(self.next_repository_action)
+        self.previous_profile_action = QAction("Previous Profile", self)
+        self.previous_profile_action.setShortcut(QKeySequence("Ctrl+Shift+Tab"))
+        self.previous_profile_action.setProperty("shortcutMenu", "Repository")
+        self.previous_profile_action.triggered.connect(lambda: self._navigate_profile(-1))
+        self.addAction(self.previous_profile_action)
+        self.next_profile_action = QAction("Next Profile", self)
+        self.next_profile_action.setShortcut(QKeySequence("Ctrl+Tab"))
+        self.next_profile_action.setProperty("shortcutMenu", "Repository")
+        self.next_profile_action.triggered.connect(lambda: self._navigate_profile(1))
+        self.addAction(self.next_profile_action)
         self.refresh_action = QAction("Refresh", self)
         self.refresh_action.setShortcut(QKeySequence("F5"))
         self.refresh_action.triggered.connect(self.refresh_repository)
@@ -2584,14 +2607,15 @@ class GittenWindow(QMainWindow):
         changes_menu.addAction(self.commit_action)
 
         view_menu = self.menuBar().addMenu("&View")
-        self.theme_menu = view_menu.addMenu("Theme")
-        self.theme_menu.addActions([self.theme_dark_action, self.theme_light_action, self.theme_system_action])
-        view_menu.addAction(self.display_font_action)
-        view_menu.addAction(self.word_wrap_action)
-        view_menu.addSeparator()
         view_menu.addAction(self.focus_changes_action)
         view_menu.addAction(self.focus_diff_action)
         view_menu.addAction(self.focus_history_action)
+        view_menu.addSeparator()
+        view_menu.addAction(self.word_wrap_action)
+        view_menu.addAction(self.display_font_action)
+        view_menu.addSeparator()
+        self.theme_menu = view_menu.addMenu("Theme")
+        self.theme_menu.addActions([self.theme_dark_action, self.theme_light_action, self.theme_system_action])
 
         help_menu = self.menuBar().addMenu("&Help")
         help_menu.addAction(self.documentation_action)
@@ -2720,7 +2744,7 @@ class GittenWindow(QMainWindow):
         self.profile_action_group.addAction(all_action)
         self.profile_menu.addAction(all_action)
 
-        profiles = self.profile_registry.profiles
+        profiles = self.profile_registry.ordered_profiles()
         if profiles:
             self.profile_menu.addSeparator()
             for profile in profiles:
@@ -2738,6 +2762,7 @@ class GittenWindow(QMainWindow):
         manage = self.profile_menu.addAction("Manage Profiles…")
         manage.triggered.connect(self.show_profiles)
         self._update_profile_indicator()
+        self._update_profile_navigation_actions()
 
     def _sync_profile_selection(self) -> None:
         for action in self.profile_action_group.actions():
@@ -2804,6 +2829,18 @@ class GittenWindow(QMainWindow):
         dialog = ProfilesDialog(self.profile_registry, self.repository_registry, self)
         dialog.profiles_changed.connect(self._persist_profiles)
         dialog.exec()
+
+    def _update_profile_navigation_actions(self) -> None:
+        enabled = bool(self.profile_registry.profiles) and not self._git_busy()
+        self.previous_profile_action.setEnabled(enabled)
+        self.next_profile_action.setEnabled(enabled)
+
+    def _navigate_profile(self, direction: int) -> None:
+        if self._git_busy() or direction not in (-1, 1):
+            return
+        profile_ids = ["", *(profile.profile_id for profile in self.profile_registry.ordered_profiles())]
+        current = profile_ids.index(self.profile_registry.active_profile_id)
+        self._select_profile(profile_ids[(current + direction) % len(profile_ids)])
 
     def _update_repository_navigation_actions(self) -> None:
         enabled = bool(self._profile_repositories()) and not self._git_busy()
@@ -3230,7 +3267,10 @@ class GittenWindow(QMainWindow):
         return self._local_mutation_busy or self.git_process.state() != QProcess.ProcessState.NotRunning
 
     def _update_window_title(self) -> None:
-        self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
+        if self.repository is not None:
+            self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")
+        else:
+            self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
 
     def _update_repository_state(self) -> None:
         self._update_window_title()
@@ -3254,6 +3294,7 @@ class GittenWindow(QMainWindow):
         self.brand_logo.setEnabled(not busy)
         self.start_logo.setEnabled(not busy)
         self._update_repository_navigation_actions()
+        self._update_profile_navigation_actions()
         for action in (self.close_repository_action, self.refresh_action, self.open_folder_action, self.branches_action, self.identity_action, self.authentication_action, self.stage_all_action, self.unstage_all_action, self.focus_changes_action, self.focus_diff_action, self.focus_history_action):
             action.setEnabled(has_repo and not busy)
         self.remotes_action.setEnabled(has_repo and not busy)
@@ -4117,7 +4158,9 @@ class GittenWindow(QMainWindow):
         return (proc.stdout or proc.stderr).strip() or "Git version could not be read."
 
     def _shortcut_catalog(self):
-        """Return assigned shortcuts grouped by the live gitten AppMenu taxonomy."""
+        """Discover live menu actions and independently registered window actions."""
+        seen_actions = set()
+
         def collect(menu):
             entries = []
             for action in menu.actions():
@@ -4125,13 +4168,10 @@ class GittenWindow(QMainWindow):
                 if submenu is not None:
                     entries.extend(collect(submenu))
                     continue
-                if action.isSeparator():
+                if action.isSeparator() or action in seen_actions:
                     continue
-                shortcut = action.shortcut().toString(
-                    QKeySequence.SequenceFormat.NativeText
-                ).strip()
-                if shortcut:
-                    entries.append((action.text(), action))
+                seen_actions.add(action)
+                entries.append((action.text(), action))
             return entries
 
         catalog = {}
@@ -4139,14 +4179,21 @@ class GittenWindow(QMainWindow):
             menu = action.menu()
             if menu is not None:
                 catalog[action.text().replace("&", "")] = collect(menu)
-        # These two window shortcuts intentionally have no extra menu rows.
-        catalog["File"].extend((action.text(), action) for action in (
-            self.previous_repository_action, self.next_repository_action))
+        # Action-owned category metadata describes hidden window commands;
+        # no list of command names or key sequences is maintained here.
+        for action in self.actions():
+            if action in seen_actions or action.isSeparator():
+                continue
+            category = action.property("shortcutMenu")
+            if category or action.shortcuts():
+                catalog.setdefault(category or "Other", []).append((action.text(), action))
+                seen_actions.add(action)
         return catalog
 
     def show_shortcuts(self) -> None:
         """Show the live shortcut inventory with searchable fuzzy filtering."""
         if self.shortcuts_dialog is not None:
+            self.shortcuts_dialog.refresh_shortcuts()
             self.shortcuts_dialog.show()
             self.shortcuts_dialog.raise_()
             self.shortcuts_dialog.activateWindow()
@@ -4181,28 +4228,7 @@ class GittenWindow(QMainWindow):
         outer.addLayout(filter_row)
 
         rows = []
-        seen = set()
-        for menu_name, entries in catalog.items():
-            for label, action in entries:
-                shortcut = action.shortcut().toString(
-                    QKeySequence.SequenceFormat.NativeText
-                )
-                clean_label = label.replace("&", "").replace("…", "").strip()
-                if not shortcut or not clean_label or (clean_label, shortcut) in seen:
-                    continue
-                seen.add((clean_label, shortcut))
-                rows.append(
-                    (
-                        menu_name,
-                        clean_label,
-                        shortcut,
-                        clean_label.casefold(),
-                        shortcut_tokens(shortcut),
-                    )
-                )
-        rows.sort(key=lambda row: row[1].casefold())
-
-        table = QTableWidget(len(rows), 2, dialog)
+        table = QTableWidget(0, 2, dialog)
         dialog.table = table
         table.setAlternatingRowColors(True)
         table.setHorizontalHeaderLabels(["Command", "Shortcut"])
@@ -4210,16 +4236,6 @@ class GittenWindow(QMainWindow):
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        for row_index, (
-            _menu_name,
-            label,
-            shortcut,
-            _label_search,
-            _shortcut_tokens_value,
-        ) in enumerate(rows):
-            table.setItem(row_index, 0, QTableWidgetItem(label))
-            table.setItem(row_index, 1, QTableWidgetItem(shortcut))
-        table.resizeColumnsToContents()
         outer.addWidget(table, 1)
 
         no_matches = QLabel("No matching shortcuts.", dialog)
@@ -4243,7 +4259,8 @@ class GittenWindow(QMainWindow):
                     and (
                         not query
                         or query in label_search
-                        or shortcut_query_matches(query, shortcut_tokens_value)
+                        or any(shortcut_query_matches(query, tokens)
+                               for tokens in shortcut_tokens_value)
                     )
                 )
                 table.setRowHidden(row_index, not row_visible)
@@ -4251,9 +4268,52 @@ class GittenWindow(QMainWindow):
             table.setVisible(any_visible)
             no_matches.setVisible(not any_visible)
 
+        refresh_timer = QTimer(dialog)
+        refresh_timer.setSingleShot(True)
+        watched_actions = set()
+
+        def refresh_shortcuts():
+            catalog = self._shortcut_catalog()
+            updated_rows = []
+            for menu_name, entries in catalog.items():
+                for label, action in entries:
+                    if action not in watched_actions:
+                        action.changed.connect(refresh_timer.start)
+                        watched_actions.add(action)
+                    clean_label = label.replace("&", "").replace("…", "").strip()
+                    bindings = tuple(dict.fromkeys(
+                        text for sequence in action.shortcuts()
+                        if (text := sequence.toString(QKeySequence.SequenceFormat.NativeText).strip())
+                    ))
+                    if not clean_label or not bindings:
+                        continue
+                    updated_rows.append((
+                        menu_name, clean_label, " / ".join(bindings), clean_label.casefold(),
+                        tuple(shortcut_tokens(binding) for binding in bindings),
+                    ))
+            updated_rows.sort(key=lambda row: row[1].casefold())
+            if rows != updated_rows:
+                rows[:] = updated_rows
+                table.setRowCount(len(rows))
+                for i, (_menu, label, shortcut, _label_search, _binding_tokens) in enumerate(rows):
+                    table.setItem(i, 0, QTableWidgetItem(label))
+                    table.setItem(i, 1, QTableWidgetItem(shortcut))
+                table.resizeColumnsToContents()
+            categories = ["All", *catalog.keys()]
+            if [category.itemText(i) for i in range(category.count())] != categories:
+                selected = category.currentText()
+                category.blockSignals(True)
+                category.clear()
+                category.addItems(categories)
+                category.setCurrentText(selected if selected in categories else "All")
+                category.blockSignals(False)
+            apply_filter()
+
+        dialog.refresh_shortcuts = refresh_shortcuts
+        refresh_timer.timeout.connect(refresh_shortcuts)
         search.textChanged.connect(apply_filter)
         category.currentTextChanged.connect(apply_filter)
-        apply_filter()
+        refresh_shortcuts()
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok,

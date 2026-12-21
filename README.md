@@ -14,7 +14,7 @@
 
 gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-Current release: **0.2.7**
+Current release: **0.2.8**
 
 Repository: <https://github.com/pythoine/gitten>
 
@@ -62,7 +62,7 @@ gitten keeps its command structure compact:
 
 The main window combines repository status, branch selection, working changes, diff/review information, history, and the commit controls in one workspace. The working area uses three permanent horizontal panes — **Changes · Diff · History** — rather than hiding Changes and History behind tabs. The fixed Repository toolbar keeps **Open Repository** and **Manage Repositories** at the left, while **Refresh, Fetch, Pull, and Push** occupy the right-hand side.
 
-The repository name is followed by **Visit Online…** when an unambiguous browser-compatible remote is available. It prefers `origin`, opens the current repository’s web page, and is hidden for local-only or ambiguous remote configurations.
+The titlebar shows the active repository name followed by gitten and its version; when no repository is open it shows only the application name and version. The repository name is followed by **Visit Online…** when an unambiguous browser-compatible remote is available. It prefers `origin`, opens the current repository’s web page, and is hidden for local-only or ambiguous remote configurations.
 
 ### File
 
@@ -78,7 +78,7 @@ File provides:
 - **Refresh**
 - **Exit**
 
-Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository. If Open Repository or Register Repository selects a plain, uninitialised folder, gitten displays the Git diagnostic and offers to initialise it; nothing is initialised unless you confirm. **Recent Repositories** is an automatic history of repositories you opened. **Repositories** is a separate persistent register. Opening, cloning or initialising a repository automatically registers it; use **File → Manage Repositories… → Register Repository…** to register a folder without opening it. The manager saves each change immediately, and can also rename its display label, relink a moved folder, remove only the registration, or open a registered repository. Ctrl+Up and Ctrl+Down navigate the persistent register directly. Removing a registration never deletes the repository folder, Git history, or files. **Close Repository** closes only the current gitten session and returns to the start screen; it does not delete, move, or alter the repository.
+Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository. If Open Repository or Register Repository selects a plain, uninitialised folder, gitten displays the Git diagnostic and offers to initialise it; nothing is initialised unless you confirm. **Recent Repositories** is an automatic history of repositories you opened. **Repositories** is a separate persistent register. Opening, cloning or initialising a repository automatically registers it; use **File → Manage Repositories… → Register Repository…** to register a folder without opening it. The manager saves each change immediately, and can also rename its display label, relink a moved folder, remove only the registration, or open a registered repository. Ctrl+Up or Ctrl+Left and Ctrl+Down or Ctrl+Right navigate the persistent register directly. Removing a registration never deletes the repository folder, Git history, or files. **Close Repository** closes only the current gitten session and returns to the start screen; it does not delete, move, or alter the repository.
 
 ### Repository
 
@@ -93,7 +93,7 @@ Repository provides the network and repository-configuration controls:
 - **Git Author Identity…**
 - **Remote Authentication…**
 
-Remote and branch configuration is performed through Git commands rather than by directly rewriting `.git/config`. **Profile** selects either **All Repositories** or a named persistent set of registered repositories; **Manage Profiles…** creates, renames, removes, and assigns repository membership. The same selector is available by clicking the gitten logo. Named profiles filter Manage Repositories, the welcome-screen register, Recent Repositories and Ctrl+Up/Ctrl+Down navigation; All Repositories shows the global inventory and recent history. Registering, opening, cloning or initialising a repository in a named profile adds it to that profile as well as the global register. In Manage Repositories, **Add Registered…** adds an existing registration without browsing for its folder; **Remove from Profile** leaves its global registration and other memberships intact. Each profile remembers its own last open repository, including All Repositories. Switching restores that repository if available, or returns to the welcome screen; explicitly closing a repository clears only that profile's remembered session. Clearing recent history in a named profile removes its visible entries from the shared recent history. Profile membership never deletes or modifies repository files.
+Remote and branch configuration is performed through Git commands rather than by directly rewriting `.git/config`. **Profile** selects either **All Repositories** or a named persistent set of registered repositories; **Manage Profiles…** creates, renames, removes, and assigns repository membership. The same selector is available by clicking the gitten logo. All Repositories is always first, followed by named profiles in alphabetical order; Ctrl+Tab and Ctrl+Shift+Tab cycle forward and backward through that order, wrapping at the ends. Named profiles filter Manage Repositories, the welcome-screen register, Recent Repositories and repository navigation; All Repositories shows the global inventory and recent history. Registering, opening, cloning or initialising a repository in a named profile adds it to that profile as well as the global register. In Manage Repositories → Manage Repository, **Add to Profile…** adds an existing registration without browsing for its folder; **Remove from Profile** leaves its global registration and other memberships intact. Each profile remembers its own last open repository, including All Repositories. Switching restores that repository if available, or returns to the welcome screen; explicitly closing a repository clears only that profile's remembered session. Clearing recent history in a named profile removes its visible entries from the shared recent history. Profile membership never deletes or modifies repository files.
 
 ### Changes
 
@@ -251,8 +251,10 @@ The official gitten artwork is the dark roundel with Git branch/node and paw-pri
 | Initialise Repository… | `Ctrl+N` |
 | Close Repository | `Ctrl+W` |
 | Manage Repositories… | `F9` |
-| Previous Repository | `Ctrl+Up` |
-| Next Repository | `Ctrl+Down` |
+| Previous Repository | `Ctrl+Up` or `Ctrl+Left` |
+| Next Repository | `Ctrl+Down` or `Ctrl+Right` |
+| Previous Profile | `Ctrl+Shift+Tab` |
+| Next Profile | `Ctrl+Tab` |
 | Refresh | `F5` |
 | Fetch | `Ctrl+F` |
 | Pull | `Ctrl+Shift+P` |
@@ -261,7 +263,7 @@ The official gitten artwork is the dark roundel with Git branch/node and paw-pri
 | Remotes… | `Ctrl+R` |
 | Stage | `Ctrl+S` |
 | Stage All | `Ctrl+Shift+S` |
-| Commit Staged | `Ctrl+Enter` |
+| Commit Staged | `Ctrl+Enter` or `Ctrl+Return` |
 | Focus Changes | `Ctrl+1` |
 | Focus Diff | `Ctrl+2` |
 | Focus History | `Ctrl+3` |
@@ -270,7 +272,7 @@ The official gitten artwork is the dark roundel with Git branch/node and paw-pri
 | Keyboard Shortcuts | `Ctrl+Shift+/` |
 | Exit | `Ctrl+Q` |
 
-Pressing `Enter` while the commit-message field has focus also commits staged changes. Double-clicking a changed file opens it with the desktop default application. **Help → Keyboard Shortcuts** uses the Nuxpad 2.4.0 searchable, modeless table, with a live command inventory and menu filter.
+Pressing `Enter` while the commit-message field has focus also commits staged changes. Double-clicking a changed file opens it with the desktop default application. **Help → Keyboard Shortcuts** uses the Nuxpad 2.4.0 searchable, modeless table, with a live command inventory and menu filter. Every assigned shortcut, including alternative bindings, is discovered from the registered actions and can be searched.
 
 ## Running from source
 

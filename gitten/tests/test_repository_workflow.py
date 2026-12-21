@@ -376,7 +376,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 return "override"
 
         class KeyEvent(GenericEvent):
-            def __init__(self, key, modifiers="ctrl", kind="override"):
+            def __init__(self, key, modifiers=1, kind="override"):
                 self._key, self._modifiers, self._kind = key, modifiers, kind
                 self.ignored = False
 
@@ -393,8 +393,9 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 self.ignored = True
 
         qt = SimpleNamespace(
-            KeyboardModifier=SimpleNamespace(ControlModifier="ctrl"),
-            Key=SimpleNamespace(Key_Up="up", Key_Down="down"),
+            KeyboardModifier=SimpleNamespace(ControlModifier=1, ShiftModifier=2),
+            Key=SimpleNamespace(Key_Up="up", Key_Down="down", Key_Left="left", Key_Right="right",
+                                Key_Tab="tab", Key_Backtab="backtab"),
         )
         filter_event = source_method(
             "RepositoryShortcutFilter", "eventFilter",
@@ -405,17 +406,18 @@ class RepositoryWorkflowTests(unittest.TestCase):
         next_action = Mock()
         prev.isEnabled.return_value = True
         next_action.isEnabled.return_value = True
-        state = SimpleNamespace(_previous=prev, _next=next_action)
+        state = SimpleNamespace(_previous=prev, _next=next_action,
+                                _previous_profile=Mock(), _next_profile=Mock())
 
         self.assertIs(filter_event(state, object(), GenericEvent()), False)
-        for event in (KeyEvent("up", kind="press"), KeyEvent("down", modifiers="shift"),
-                      KeyEvent("a"), KeyEvent("up", modifiers="ctrl+shift")):
+        for event in (KeyEvent("up", kind="press"), KeyEvent("down", modifiers=2),
+                      KeyEvent("a"), KeyEvent("up", modifiers=3)):
             self.assertIs(filter_event(state, object(), event), False)
             self.assertFalse(event.ignored)
         prev.isEnabled.assert_not_called()
         next_action.isEnabled.assert_not_called()
 
-        for key in ("up", "down"):
+        for key in ("up", "down", "left", "right"):
             event = KeyEvent(key)
             self.assertIs(filter_event(state, object(), event), True)
             self.assertTrue(event.ignored)

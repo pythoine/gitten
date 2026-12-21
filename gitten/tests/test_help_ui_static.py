@@ -15,7 +15,7 @@ class HelpUiStaticTests(unittest.TestCase):
 
     def test_plain_numeric_version_identity(self) -> None:
         init_text = INIT.read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "0.2.7"', init_text)
+        self.assertIn('APP_VERSION = "0.2.8"', init_text)
         self.assertNotIn("RELEASE_LABEL", init_text)
         self.assertNotIn("RELEASE_LABEL", self.text)
 
@@ -162,8 +162,8 @@ class HelpUiStaticTests(unittest.TestCase):
         self.assertIn('row.addWidget(buttons)', constructor)
         self.assertNotIn('layout.addWidget(buttons)', constructor)
         self.assertIn('self.upstream_button.setMenu(self.upstream_menu)', constructor)
-        self.assertIn('self.previous_repository_action.setShortcut(QKeySequence("Ctrl+Up"))', self.text)
-        self.assertIn('self.next_repository_action.setShortcut(QKeySequence("Ctrl+Down"))', self.text)
+        self.assertIn('self.previous_repository_action.setShortcuts([QKeySequence("Ctrl+Up"), QKeySequence("Ctrl+Left")])', self.text)
+        self.assertIn('self.next_repository_action.setShortcuts([QKeySequence("Ctrl+Down"), QKeySequence("Ctrl+Right")])', self.text)
         self.assertIn('("Git Version", self._git_version_text())', self.text)
 
     def test_working_changes_and_theme_contract(self) -> None:
@@ -325,11 +325,11 @@ class HelpUiStaticTests(unittest.TestCase):
             'search.setClearButtonEnabled(True)',
             'category.setObjectName("keyboardShortcutsMenu")',
             'category.addItems(["All", *catalog.keys()])',
-            'table = QTableWidget(len(rows), 2, dialog)',
+            'table = QTableWidget(0, 2, dialog)',
             'table.setAlternatingRowColors(True)',
             'table.setHorizontalHeaderLabels(["Command", "Shortcut"])',
-            'shortcut_query_matches(query, shortcut_tokens_value)',
-            'rows.sort(key=lambda row: row[1].casefold())',
+            'shortcut_query_matches(query, tokens)',
+            'updated_rows.sort(key=lambda row: row[1].casefold())',
             'QDialogButtonBox.StandardButton.Ok',
             'dialog.show()',
         ):
@@ -368,7 +368,7 @@ class HelpUiStaticTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.text)
         self.assertNotIn('self.remotes_action.setShortcut(QKeySequence("Ctrl+Shift+R"))', self.text)
-        self.assertNotIn('self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")', self.text)
+        self.assertIn('self.setWindowTitle(f"{self.repository.name} — {APP_NAME} {APP_VERSION}")', self.text)
 
         repository_menu = self.text.split('repo_menu = self.menuBar().addMenu("&Repository")', 1)[1].split(
             'changes_menu = self.menuBar().addMenu("&Changes")', 1)[0]
