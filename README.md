@@ -14,7 +14,7 @@
 
 gitten is a lightweight standalone desktop Git client built with Python and PyQt6. It provides a focused graphical workflow for repositories, changes, commits, branches, remotes, conflicts, history, and GitHub authentication while continuing to use the host system Git implementation underneath.
 
-Current release: **0.2.8**
+Current release: **0.2.9**
 
 Repository: <https://github.com/pythoine/gitten>
 
@@ -79,6 +79,8 @@ File provides:
 - **Exit**
 
 Opening a file path inside an existing repository resolves that repository rather than treating the file itself as a repository. If Open Repository or Register Repository selects a plain, uninitialised folder, gitten displays the Git diagnostic and offers to initialise it; nothing is initialised unless you confirm. **Recent Repositories** is an automatic history of repositories you opened. **Repositories** is a separate persistent register. Opening, cloning or initialising a repository automatically registers it; use **File → Manage Repositories… → Register Repository…** to register a folder without opening it. The manager saves each change immediately, and can also rename its display label, relink a moved folder, remove only the registration, or open a registered repository. Ctrl+Up or Ctrl+Left and Ctrl+Down or Ctrl+Right navigate the persistent register directly. Removing a registration never deletes the repository folder, Git history, or files. **Close Repository** closes only the current gitten session and returns to the start screen; it does not delete, move, or alter the repository.
+
+**Relocate Folder…** in **Manage Repositories → Manage Repository** physically moves the selected repository, unlike **Relink Folder…**, which only changes its registered path. Choose an existing destination parent folder; gitten retains the repository folder's name and asks for confirmation. The entire directory, including Git metadata and uncommitted files, is moved without overwriting an existing destination. The registration, label, profile memberships, remembered sessions and recent entry follow the moved repository; if it was open, gitten reopens it and preserves the draft commit message. Different-filesystem moves verify the copy before removing the original. Close other gitten instances and programs that could modify the repository before moving it. Complex or externally dependent layouts (including linked worktrees and nested repositories) are refused rather than risk damage. If an interruption leaves a recovery record, inspect the listed folders before clearing it; clearing the record does not delete files. Use Relink Folder… if manual recovery is needed.
 
 ### Repository
 

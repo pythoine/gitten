@@ -42,6 +42,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -67,6 +68,7 @@ from gitten.github_auth import (
 from gitten.runtime_paths import RuntimePaths
 from gitten.remote_web import select_remote_web_url
 from gitten.repository_registry import ProfileRegistry, RepositoryRecord, RepositoryRegistry
+from gitten.repository_relocation import RelocationError, RelocationTransaction
 
 MAX_CONFIG_SIZE = 64 * 1024
 MAX_RECENT_REPOSITORIES = 10
@@ -1455,8 +1457,10 @@ class RepositoriesDialog(QDialog):
         self.manage_menu = QMenu(self.manage_button)
         self.rename_action = self.manage_menu.addAction("Rename Label…")
         self.relink_action = self.manage_menu.addAction("Relink Folder…")
+        self.manage_menu.addSeparator()
+        self.relocate_action = self.manage_menu.addAction("Relocate Folder…")
+        self.manage_menu.addSeparator()
         if self.profile_id:
-            self.manage_menu.addSeparator()
             self.add_to_profile_action = self.manage_menu.addAction("Add to Profile…")
             self.add_to_profile_action.triggered.connect(self._add_registered)
         self.remove_action = self.manage_menu.addAction(
@@ -1470,6 +1474,7 @@ class RepositoriesDialog(QDialog):
         self.add_button.clicked.connect(self._add_folder)
         self.rename_action.triggered.connect(self._rename_selected)
         self.relink_action.triggered.connect(self._relink_selected)
+        self.relocate_action.triggered.connect(self._relocate_selected)
         self.remove_action.triggered.connect(self._remove_selected)
 
         self.buttons = QDialogButtonBox(
@@ -1525,6 +1530,9 @@ class RepositoriesDialog(QDialog):
         self.manage_button.setEnabled(selected or bool(self.profile_id))
         self.rename_action.setEnabled(selected)
         self.relink_action.setEnabled(selected and not active)
+        self.relocate_action.setEnabled(selected and repository.folder.is_dir()
+                                        and isinstance(self.parentWidget(), GittenWindow)
+                                        and not self.parentWidget()._git_busy())
         self.remove_action.setEnabled(selected and (bool(self.profile_id) or not active))
         open_button = self.buttons.button(QDialogButtonBox.StandardButton.Open)
         if open_button is not None:
@@ -1621,6 +1629,36 @@ class RepositoriesDialog(QDialog):
             return
         self._populate(repository.repository_id)
         self.registry_changed.emit()
+
+    def _relocate_selected(self) -> None:
+        repository = self._selected_repository()
+        window = self.parentWidget()
+        if repository is None or not isinstance(window, GittenWindow) or window._git_busy():
+            return
+        if not window._resolve_relocation_recovery(self):
+            return
+        parent = QFileDialog.getExistingDirectory(
+            self, app_dialog_title("Choose Destination Parent"), str(repository.folder.parent)
+        )
+        if not parent:
+            return
+        try:
+            destination = Path(parent).resolve(strict=True) / repository.folder.name
+        except (OSError, RuntimeError) as exc:
+            QMessageBox.warning(self, app_dialog_title("Relocate Folder"), str(exc))
+            return
+        answer = QMessageBox.question(
+            self, app_dialog_title("Relocate Folder"),
+            f"Move the entire repository?\n\nFrom: {repository.folder}\nTo: {destination}\n\n"
+            "Git history, staged and uncommitted changes, and other files will move with it. "
+            "Close other gitten instances, editors, terminals and Git processes using this repository first. "
+            "A cross-filesystem move verifies a copy before removing the original.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes and window._relocate_repository(repository, destination, self):
+            self.search_edit.clear()
+            self._populate(repository.repository_id)
 
     def _remove_selected(self) -> None:
         repository = self._selected_repository()
@@ -1902,6 +1940,27 @@ class RepositoryShortcutFilter(QObject):
             return False
 
 
+class RelocationProgressDialog(QDialog):
+    """An in-flight filesystem transaction must complete or roll back before closing."""
+
+    def __init__(self, label: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(app_dialog_title("Relocate Folder"))
+        self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(label, self))
+        progress = QProgressBar(self)
+        progress.setRange(0, 0)
+        layout.addWidget(progress)
+
+    def reject(self) -> None:
+        pass
+
+    def closeEvent(self, event) -> None:
+        event.ignore()
+
+
 class GittenWindow(QMainWindow):
     def __init__(self, initial_repository: str | Path | None = None) -> None:
         super().__init__()
@@ -1967,12 +2026,14 @@ class GittenWindow(QMainWindow):
         self._build_ui()
         self._apply_theme()
         self._update_repository_state()
+        recovery_pending = os.path.lexists(self._relocation_journal())
+        self._resolve_relocation_recovery(self)
 
         if initial_repository is not None:
             self.open_repository(initial_repository)
-        elif self.profile_registry.remembered_repository():
+        elif not recovery_pending and self.profile_registry.remembered_repository():
             self._restore_profile_repository()
-        elif (self._legacy_last_repository and self.last_repository
+        elif (not recovery_pending and self._legacy_last_repository and self.last_repository
               and not self.profile_registry.active_profile_id):
             # Legacy configurations may have a last path predating the register.
             self.open_repository(self.last_repository, quiet=True)
@@ -2927,6 +2988,173 @@ class GittenWindow(QMainWindow):
         dialog.registry_changed.connect(self._persist_repository_registry)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_repository_id:
             self._open_registered_repository(dialog.selected_repository_id)
+
+    def _relocation_journal(self) -> Path:
+        return self.runtime_paths.config_root / "repository-relocation.json"
+
+    def _resolve_relocation_recovery(self, owner: QWidget) -> bool:
+        journal = self._relocation_journal()
+        if not os.path.lexists(journal):
+            return True
+        detail = str(journal)
+        identity = None
+        try:
+            info = journal.lstat()
+            identity = (info.st_dev, info.st_ino)
+            if info.st_size <= MAX_CONFIG_SIZE and not journal.is_symlink():
+                data = json.loads(journal.read_text(encoding="utf-8"))
+                detail = "\n".join(f"{key.capitalize()}: {data[key]}"
+                                   for key in ("source", "destination", "copy", "backup"))
+                pid = data.get("pid")
+                if os.name == "posix" and isinstance(pid, int) and pid > 0 and pid != os.getpid():
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        pass
+                    except PermissionError:
+                        QMessageBox.warning(owner, app_dialog_title("Relocation Recovery"),
+                                            "Another process may still own the relocation record. Close it first.")
+                        return False
+                    else:
+                        QMessageBox.warning(owner, app_dialog_title("Relocation Recovery"),
+                                            "Another process still owns the relocation record. Close it first.")
+                        return False
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        answer = QMessageBox.question(
+            owner, app_dialog_title("Incomplete Repository Relocation"),
+            "An interrupted relocation or retained recovery copy needs inspection.\n\n"
+            f"{detail}\n\n"
+            "Check which folders exist and retain all necessary files. Use Relink Folder… if needed. "
+            "Only clear this recovery record after checking the folders. "
+            "Clearing the record does not move or delete repository files.\n\n"
+            "Have you checked the folders and want to clear the recovery record?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            info = journal.lstat()
+            if (info.st_dev, info.st_ino) != identity:
+                raise OSError("The recovery record changed. Inspect it again before clearing.")
+            journal.unlink()
+            return True
+        except OSError as exc:
+            QMessageBox.warning(owner, app_dialog_title("Relocation Recovery"), str(exc))
+            return False
+
+    def _run_relocation_job(self, owner: QWidget, label: str, function):
+        """Run a relocation step off the GUI thread, keeping the manager modal."""
+        progress = RelocationProgressDialog(label, owner)
+        outcome = {}
+        worker = GitWorker(function)
+
+        def succeeded(value):
+            outcome["value"] = value
+            progress.accept()
+
+        def failed(exc):
+            outcome["error"] = exc
+            progress.accept()
+
+        worker.signals.result.connect(succeeded)
+        worker.signals.error.connect(failed)
+        self.thread_pool.start(worker)
+        progress.exec()
+        progress.deleteLater()
+        if "error" in outcome:
+            raise outcome["error"]
+        if "value" not in outcome:
+            raise RelocationError("Relocation ended without a result; inspect the recovery record.")
+        return outcome["value"]
+
+    def _relocate_repository(self, record: RepositoryRecord, destination: Path, owner: QWidget) -> bool:
+        """Coordinate filesystem transaction and existing stable-ID/preferences state."""
+        if self._git_busy() or self.repository_registry.get(record.repository_id) != record:
+            return False
+        source = record.folder
+        transaction = RelocationTransaction(source, destination, self._relocation_journal(),
+                                             record.repository_id)
+        was_active = self.repository is not None and self.repository.root == source
+        old_recents = list(self.recent_repositories)
+        draft = self.commit_message.text() if was_active else ""
+        suspended = False
+        committed = False
+        error = None
+        warning = None
+        self._local_mutation_busy = True
+        self.monitor_debounce.stop()
+        self.monitor_reconcile.stop()
+        try:
+            for other in self.repository_registry.repositories:
+                if other.repository_id != record.repository_id and any(
+                    path == other.folder or path in other.folder.parents or other.folder in path.parents
+                    for path in (source, destination)
+                ):
+                    raise RelocationError("Relocation overlaps another registered repository.")
+            protected = (self.runtime_paths.launcher_root, self.runtime_paths.package_root,
+                         self.runtime_paths.config_root.resolve(), Path(sys.executable).resolve(),
+                         Path.cwd().resolve(), Path.home().resolve())
+            if any(source == path or source in path.parents for path in protected):
+                raise RelocationError("Relocation would move gitten, its settings, the home directory, or the running working directory.")
+            if not self.thread_pool.waitForDone(5000):
+                raise RelocationError("Repository reads are still finishing. Try relocation again in a moment.")
+            if was_active:
+                self._reset_repository_session()
+                suspended = True
+            self._update_repository_state()
+            self._run_relocation_job(owner, "Relocating and verifying repository files…", transaction.move)
+            try:
+                relocated = GitRepository(destination) if was_active else None
+                if not self.repository_registry.relink(record.repository_id, destination):
+                    raise RelocationError("Unable to update the registered folder.")
+                self.recent_repositories = list(dict.fromkeys(
+                    str(destination) if path == str(source) else path for path in old_recents
+                ))
+                if was_active:
+                    self.repository = relocated
+                    self.repository_registry.set_active(record.repository_id)
+                # A failed preference write must never be treated as a successful move.
+                self._save_preferences()
+                committed = True
+            except Exception as exc:
+                if was_active:
+                    self.repository = None
+                    self.repository_registry.set_active("")
+                self.repository_registry.relink(record.repository_id, source)
+                self.recent_repositories = old_recents
+                try:
+                    self._run_relocation_job(owner, "Restoring original repository folder…", transaction.rollback)
+                except Exception as rollback:
+                    raise RelocationError(f"{exc}\n\nRollback incomplete: {rollback}\n\n{transaction.recovery_text()}") from exc
+                raise RelocationError(f"{exc}\n\n{transaction.recovery_text()}") from exc
+            warning = self._run_relocation_job(owner, "Finalising verified relocation…",
+                                               lambda: transaction.finish(self.runtime_paths.config_path))
+        except Exception as exc:
+            error = f"{exc}\n\n{transaction.recovery_text()}" if committed else str(exc)
+        finally:
+            if suspended and not committed and transaction.source_restored:
+                try:
+                    self.repository = GitRepository(source)
+                    self.repository_registry.set_active(record.repository_id)
+                except (GitError, OSError, subprocess.SubprocessError):
+                    self.repository = None
+                    self.repository_registry.set_active("")
+            if suspended and self.repository is not None:
+                self.commit_message.setText(draft)
+            self._local_mutation_busy = False
+            self.monitor_reconcile.start()
+            self._rebuild_recent_menu()
+            self._rebuild_start_repositories()
+            self._update_repository_state()
+            if suspended and self.repository is not None:
+                self.refresh_repository()
+        if error or warning:
+            QMessageBox.warning(owner, app_dialog_title("Relocate Folder"), error or warning)
+        if committed:
+            self.statusBar().showMessage(f"Repository relocated to {destination}", 8000)
+        return committed
 
     # ---------- repository lifecycle ----------
     def choose_repository(self) -> None:

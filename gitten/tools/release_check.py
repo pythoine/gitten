@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.2.8."""
+"""Static source-release checks for gitten 0.2.9."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.2.8"
+EXPECTED_VERSION = "0.2.9"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -134,7 +134,7 @@ def main() -> int:
         fail(f"root must contain exactly main.py as its Python file: {root_py}")
     if root_json != ["suite-pythoine-component.json"]:
         fail(f"root must contain exactly suite-pythoine-component.json as its JSON file: {root_json}")
-    for path in (ROOT/"README.md", ROOT/"LICENSE", PROGRAM/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"github_auth.py", PROGRAM/"remote_web.py", PROGRAM/"repository_registry.py", PROGRAM/"assets/icons/gitten.png"):
+    for path in (ROOT/"README.md", ROOT/"LICENSE", PROGRAM/"requirements.txt", PROGRAM/"__init__.py", PROGRAM/"app.py", PROGRAM/"git_backend.py", PROGRAM/"runtime_paths.py", PROGRAM/"github_auth.py", PROGRAM/"remote_web.py", PROGRAM/"repository_registry.py", PROGRAM/"repository_relocation.py", PROGRAM/"assets/icons/gitten.png"):
         if not path.is_file(): fail(f"missing required file: {path.relative_to(ROOT)}")
     for path in (ROOT/"main.py", PROGRAM/"tools/release_check.py", PROGRAM/"packaging/fedora/build-appimage.sh", PROGRAM/"packaging/fedora/test-appimage.sh", PROGRAM/"packaging/appimage/AppRun", PROGRAM/"portable/run-gitten.sh"):
         if path.stat().st_mode & 0o111 == 0:
@@ -570,7 +570,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.2.8 release checks: PASS")
+    print("gitten 0.2.9 release checks: PASS")
     return 0
 
 if __name__ == "__main__":

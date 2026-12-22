@@ -1,3 +1,14 @@
+# gitten 0.2.9 — Relocation QA
+
+- Confirm exact Manage Repository action order and separators in All Repositories and named profiles; ensure active/inactive selection, cancellation and busy guards.
+- Move a repository with staged, unstaged and untracked files; preserve index, metadata, label, stable ID, profile membership, recents, active session, commit draft and main-window composition.
+- Exercise same-device rename and real cross-device copy, including content integrity, symlinks, hard links and extended attributes where supported.
+- Refuse collisions, unsafe paths, Git locks, linked worktrees, external metadata and dependent layouts. Simulate verification failure, configuration-write failure and interrupted copy/cleanup; ensure no overwrite or silent loss.
+- Verify persisted registration before source cleanup. Recovery acknowledgement clears only the record, not files. Check manifest, ZIP CRC and executable bits after fresh extraction.
+- Native offscreen Qt interaction tests are not a Fedora/KDE or Windows/macOS desktop visual qualification.
+
+---
+
 # gitten 0.2.8 — Scoped corrective QA
 
 - Verify the same case-insensitive profile order in the shared menu and management list; All Repositories remains first; rename reorders while retaining the same active profile and repository.

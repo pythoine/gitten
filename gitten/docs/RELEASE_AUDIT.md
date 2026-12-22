@@ -1,3 +1,13 @@
+# gitten 0.2.9 — Relocation-only scope audit
+
+Direct parent SHA-256: `74937376e839e62855e5f869433b801e3db3510705cd2e09818143dfeb3d69e8`.
+
+The new repository_relocation.py owns preflight, exclusive filesystem operations, cross-device data and metadata verification, rollback and recovery-record handling. app.py integrates it into the existing manager and session lifecycle; existing registry relink updates the stable record rather than creating a new identity. The worker runs outside the GUI thread. The persisted registration is checked before cross-device source cleanup. Existing Git backend, registry/profile model, authentication, theme, shortcuts, main UI construction and commit layout are unchanged. No migration of the repository registry format is needed.
+
+Recovery is deliberately non-destructive: uncertain copies and their recovery record remain for inspection. No attempt is made to rewrite externally dependent Git configuration, relative remote URLs, linked worktrees or other external references. Other writers must be closed; concurrent arbitrary filesystem modifications cannot be fully excluded. Cross-platform exclusive rename support is required, otherwise relocation fails safely. Native visual qualification is separate from offscreen Qt checks.
+
+---
+
 # gitten 0.2.8 — Surgical scope audit
 
 Direct parent SHA-256: `f557badfefacc05a6a904405672893e3e73e16a9d0f758be93522daf587772d0` (gitten-0.2.7-source.zip).

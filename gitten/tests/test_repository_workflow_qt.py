@@ -193,8 +193,8 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         manager_row = manager.layout().itemAt(manager.layout().count() - 1).layout()
         self.assertIsInstance(manager_row.itemAt(manager_row.count() - 1).widget(), QDialogButtonBox)
         self.assertEqual(manager.manage_button.text(), "Manage Repository")
-        self.assertEqual([action.text() for action in manager.manage_menu.actions()],
-                         ["Rename Label…", "Relink Folder…", "Remove from gitten"])
+        self.assertEqual([action.text() if not action.isSeparator() else "|" for action in manager.manage_menu.actions()],
+                         ["Rename Label…", "Relink Folder…", "|", "Relocate Folder…", "|", "Remove from gitten"])
         manager.reject()
 
         self.window.open_repository(self.a.root)
@@ -842,7 +842,7 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertTrue(dialog.add_to_profile_action.isEnabled())
         self.assertFalse(hasattr(dialog, "add_registered_button"))
         self.assertEqual([a.text() if not a.isSeparator() else "|" for a in dialog.manage_menu.actions()],
-                         ["Rename Label…", "Relink Folder…", "|", "Add to Profile…", "Remove from Profile"])
+                         ["Rename Label…", "Relink Folder…", "|", "Relocate Folder…", "|", "Add to Profile…", "Remove from Profile"])
         with patch("gitten.app.QInputDialog.getItem", return_value=(f"Alpha — {self.a.root}", True)):
             dialog.add_to_profile_action.trigger()
         self.assertEqual(dialog.repository_list.count(), 1)
@@ -924,3 +924,202 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertIn("Next Profile", visible())
         self.assertNotIn("Next Repository", visible())
         dialog.close()
+
+    def test_029_active_relocation_preserves_registry_profiles_recents_and_geometry(self):
+        import json
+        from gitten.app import RepositoriesDialog
+        from PyQt6.QtWidgets import QMessageBox
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        record_id = w.repository_registry.active_repository_id
+        w.repository_registry.rename(record_id, "My Alpha")
+        p = w.profile_registry.add("Pythoine").profile_id
+        q = w.profile_registry.add("Other").profile_id
+        w.profile_registry.set_membership(p, record_id, True)
+        w.profile_registry.set_membership(q, record_id, True)
+        w._select_profile(p)
+        w.open_repository(self.a.root); self.drain()
+        self.a.set_identity("Relocation QA", "qa@example.invalid", scope="local")
+        (self.a.root / "tracked").write_text("first")
+        self.a.stage("tracked")
+        self.a.commit("First")
+        (self.a.root / "tracked").write_text("staged")
+        self.a.stage("tracked")
+        (self.a.root / "tracked").write_text("unstaged")
+        (self.a.root / "untracked").write_text("local")
+        w.refresh_repository(); self.drain()
+        w.commit_message.setText("Unsent draft")
+        parent = self.root / "new parent"
+        parent.mkdir()
+        destination = parent / self.a.root.name
+        original_geometry = w.geometry()
+        original_commit_parent = w.commit_message.parentWidget()
+        remembered = w.profile_registry.serialise_last_repositories()
+        dialog = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        self.assertTrue(dialog.relocate_action.isEnabled())
+        self.assertFalse(dialog.relink_action.isEnabled())
+        with patch("gitten.app.QFileDialog.getExistingDirectory", return_value=str(parent)), \
+             patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes), \
+             patch("gitten.app.QMessageBox.warning") as warning:
+            dialog.relocate_action.trigger()
+            warning.assert_not_called()
+        self.drain()
+        self.assertEqual(w.repository.root, destination)
+        self.assertEqual(w.repository_registry.active_repository_id, record_id)
+        self.assertEqual(w.repository_registry.get(record_id).name, "My Alpha")
+        self.assertEqual(w.repository_registry.get(record_id).folder, destination)
+        self.assertEqual(w.profile_registry.serialise_last_repositories(), remembered)
+        self.assertTrue(w.profile_registry.contains(record_id, p))
+        self.assertTrue(w.profile_registry.contains(record_id, q))
+        self.assertIn(str(destination), w.recent_repositories)
+        self.assertNotIn(str(self.a.root), w.recent_repositories)
+        self.assertEqual(w.commit_message.text(), "Unsent draft")
+        self.assertEqual(w.commit_message.parentWidget(), original_commit_parent)
+        self.assertEqual(w.geometry(), original_geometry)
+        self.assertFalse(self.a.root.exists())
+        self.assertEqual((destination / "tracked").read_text(), "unstaged")
+        self.assertEqual((destination / "untracked").read_text(), "local")
+        self.assertEqual(len(w.repository.history()), 1)
+        self.assertEqual(w._watched_root, destination)
+        data = json.loads(self.runtime.config_path.read_text())
+        self.assertEqual(data["last_repository"], str(destination))
+        self.assertEqual(data["active_repository_id"], record_id)
+        self.assertEqual(data["profile_last_repository_ids"], remembered)
+        self.assertFalse(w._relocation_journal().exists())
+        self.assertIn(str(destination), dialog.repository_list.currentItem().text())
+        dialog.reject()
+        w._select_profile(""); self.drain()
+        self.assertEqual(w.repository.root, destination)
+
+    def test_029_inactive_relocation_and_cancel_keep_active_session(self):
+        from gitten.app import RepositoriesDialog
+        from PyQt6.QtWidgets import QMessageBox
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        a = w.repository_registry.active_repository_id
+        w.open_repository(self.b.root); self.drain()
+        b = w.repository_registry.active_repository_id
+        parent = self.root / "destination"
+        parent.mkdir()
+        destination = parent / self.a.root.name
+        dialog = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        dialog._populate(a)
+        self.assertTrue(dialog.relocate_action.isEnabled())
+        with patch("gitten.app.QFileDialog.getExistingDirectory", return_value=str(parent)), \
+             patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+            dialog.relocate_action.trigger()
+        self.assertTrue(self.a.root.exists())
+        self.assertFalse(destination.exists())
+        w.commit_message.setText("Beta draft")
+        with patch("gitten.app.QFileDialog.getExistingDirectory", return_value=str(parent)), \
+             patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes), \
+             patch("gitten.app.QMessageBox.warning") as warning:
+            dialog.relocate_action.trigger()
+            warning.assert_not_called()
+        self.drain()
+        self.assertEqual(w.repository.root, self.b.root)
+        self.assertEqual(w.repository_registry.active_repository_id, b)
+        self.assertEqual(w.commit_message.text(), "Beta draft")
+        self.assertEqual(w.repository_registry.get(a).folder, destination)
+        self.assertFalse(self.a.root.exists())
+        self.assertIn(str(destination), w.recent_repositories)
+        w._local_mutation_busy = True
+        dialog._update_buttons()
+        self.assertFalse(dialog.relocate_action.isEnabled())
+        w._local_mutation_busy = False
+        dialog.reject()
+
+    def test_029_failed_settings_save_rolls_back_active_move(self):
+        from gitten.app import RepositoriesDialog
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        record_id = w.repository_registry.active_repository_id
+        record = w.repository_registry.get(record_id)
+        old_config = self.runtime.config_path.read_bytes()
+        old_recents = list(w.recent_repositories)
+        parent = self.root / "destination"
+        parent.mkdir()
+        destination = parent / self.a.root.name
+        w.commit_message.setText("Keep this draft")
+        dialog = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        with patch.object(w, "_save_preferences", side_effect=OSError("injected write failure")), \
+             patch("gitten.app.QMessageBox.warning") as warning:
+            self.assertFalse(w._relocate_repository(record, destination, dialog))
+            self.assertIn("injected write failure", warning.call_args.args[2])
+        self.drain()
+        self.assertTrue(self.a.root.is_dir())
+        self.assertFalse(destination.exists())
+        self.assertEqual(w.repository.root, self.a.root)
+        self.assertEqual(w.repository_registry.get(record_id), record)
+        self.assertEqual(w.repository_registry.active_repository_id, record_id)
+        self.assertEqual(w.recent_repositories, old_recents)
+        self.assertEqual(w.commit_message.text(), "Keep this draft")
+        self.assertEqual(self.runtime.config_path.read_bytes(), old_config)
+        self.assertFalse(w._relocation_journal().exists())
+        dialog.reject()
+
+    def test_029_real_cross_device_move_and_persistence(self):
+        import json
+        import errno
+        from gitten.app import RepositoriesDialog
+        from gitten import repository_relocation as relocation
+        from contextlib import nullcontext
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        record = w.repository_registry.get(w.repository_registry.active_repository_id)
+        (self.a.root / "untracked").write_text("preserved")
+        # Exercise a real EXDEV where a second writable filesystem exists.
+        # Otherwise deliberately force only the first rename to take the copy path.
+        second = Path("/dev/shm")
+        real_cross = (second.is_dir() and os.access(second, os.W_OK)
+                      and second.stat().st_dev != self.a.root.stat().st_dev)
+        with tempfile.TemporaryDirectory(dir=str(second) if real_cross else str(self.root)) as parent:
+            destination = Path(parent).resolve() / self.a.root.name
+            original = relocation._rename_exclusive
+            def force_cross(src, dst):
+                if src == self.a.root and dst == destination:
+                    raise OSError(errno.EXDEV, "forced cross-device path")
+                return original(src, dst)
+            dialog = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+            with (nullcontext() if real_cross else patch.object(relocation, "_rename_exclusive", side_effect=force_cross)), \
+                 patch("gitten.app.QMessageBox.warning") as warning:
+                self.assertTrue(w._relocate_repository(record, destination, dialog))
+                warning.assert_not_called()
+            self.drain()
+            self.assertEqual(w.repository.root, destination)
+            self.assertEqual((destination / "untracked").read_text(), "preserved")
+            self.assertFalse(self.a.root.exists())
+            saved = json.loads(self.runtime.config_path.read_text())
+            self.assertEqual(saved["repositories"], [{"id": record.repository_id, "name": record.name,
+                                                        "folder": str(destination)}])
+            self.assertFalse(w._relocation_journal().exists())
+            self.assertFalse(list(self.root.glob(".gitten-relocation-*")))
+            self.assertFalse(list(Path(parent).glob(".gitten-relocation-*")))
+            w.close_repository()
+            dialog.reject()
+
+    def test_029_recovery_record_does_not_delete_files_or_forget_profile(self):
+        import json
+        from gitten.app import GittenWindow
+        from PyQt6.QtWidgets import QMessageBox
+        w = self.window
+        w.open_repository(self.a.root); self.drain()
+        item = w.repository_registry.active_repository_id
+        w.close(); self.app.processEvents()
+        destination = self.root / "moved"
+        self.a.root.rename(destination)
+        journal = w._relocation_journal()
+        journal.write_text(json.dumps({"source": str(self.a.root), "destination": str(destination),
+                                       "copy": str(self.root / "copy"), "backup": str(self.root / "backup"),
+                                       "pid": os.getpid()}))
+        with patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+            self.window = w = GittenWindow()
+        self.assertIsNone(w.repository)
+        self.assertEqual(w.profile_registry.remembered_repository(""), item)
+        self.assertTrue(journal.exists())
+        with patch("gitten.app.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+            self.assertTrue(w._resolve_relocation_recovery(w))
+        self.assertFalse(journal.exists())
+        self.assertTrue(destination.is_dir())
+        self.assertFalse(self.a.root.exists())
+        self.assertEqual(w.repository_registry.get(item).folder, self.a.root)

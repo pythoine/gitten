@@ -1,3 +1,15 @@
+# gitten 0.2.9 — Repository folder relocation
+
+Direct parent: exact `gitten-0.2.8-source.zip`, SHA-256 `74937376e839e62855e5f869433b801e3db3510705cd2e09818143dfeb3d69e8`.
+
+- Add **Relocate Folder…** between separators after Relink Folder… and before profile/removal actions in Manage Repository.
+- Physically relocate the entire local repository, preserving its folder name, history, index, working files and stable registration ID. Choose an existing destination parent and confirm the exact paths; never overwrite.
+- Preserve the label, profile memberships, remembered sessions, recent repository and active draft. Reopen a previously active repository at its new path.
+- Use an exclusive same-filesystem rename or a verified cross-filesystem copy, with a retained recovery record and conservative rollback/cleanup on failures. Refuse unsupported or externally dependent repository layouts. Close other writers before relocating.
+- No change to main window geometry, pane composition, commit controls, theme, shortcuts or existing Git operations.
+
+---
+
 # gitten 0.2.8 — Profile ordering, navigation and presentation corrections
 
 Direct parent: exact `gitten-0.2.7-source.zip` SHA-256 `f557badfefacc05a6a904405672893e3e73e16a9d0f758be93522daf587772d0`.
