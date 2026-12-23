@@ -33,6 +33,29 @@ class RepositoryRegistryTests(unittest.TestCase):
             self.assertTrue(clone.remove(item.repository_id))
             self.assertEqual(clone.repositories, ())
 
+    def test_alphabetical_projection_never_mutates_stored_records(self):
+        registry = RepositoryRegistry()
+        registry.load([
+            {"id": "z", "name": "Zulu", "folder": "/repo/first"},
+            {"id": "b", "name": "alpha", "folder": "/repo/second"},
+            {"id": "a", "name": "ALPHA", "folder": "/repo/third"},
+            {"id": "m", "name": "Beta", "folder": "/repo/fourth"},
+        ], "z")
+        saved = registry.serialise()
+        self.assertEqual([r.repository_id for r in registry.ordered_repositories()],
+                         ["a", "b", "m", "z"])
+        self.assertEqual(registry.serialise(), saved)
+        self.assertEqual(registry.active_repository_id, "z")
+        self.assertTrue(registry.rename("z", "aardvark"))
+        self.assertEqual([r.repository_id for r in registry.ordered_repositories()],
+                         ["z", "a", "b", "m"])
+        self.assertEqual([r["id"] for r in registry.serialise()], ["z", "b", "a", "m"])
+        self.assertTrue(registry.relink("m", "/repo/relocated"))
+        reopened = RepositoryRegistry()
+        reopened.load(registry.serialise(), registry.active_repository_id)
+        self.assertEqual(reopened.ordered_repositories(), registry.ordered_repositories())
+        self.assertEqual(reopened.active_repository_id, "z")
+
     def test_load_rejects_duplicates_and_bad_rows(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / "repo"
@@ -127,6 +150,26 @@ class ProfileRegistryTests(unittest.TestCase):
         copy.prune_repository_ids({a.repository_id, b.repository_id})
         self.assertEqual(copy.remembered_repository(""), "")
         self.assertFalse(copy.contains(c.repository_id, q))
+
+    def test_scoped_alphabetical_projection_preserves_mru_and_profile_data(self):
+        registry = RepositoryRegistry()
+        z, a, b = (registry.add_folder("/repo/" + folder, label)
+                   for folder, label in (("one", "Zulu"), ("two", "alpha"), ("three", "Beta")))
+        profiles = ProfileRegistry()
+        p = profiles.add("Scoped").profile_id
+        for record in (z, b):
+            profiles.set_membership(p, record.repository_id, True)
+        profiles.remember_repository(p, z.repository_id)
+        profiles.set_active(p)
+        saved = profiles.serialise()
+        recent = [str(z.folder), str(a.folder), str(b.folder)]
+        self.assertEqual(profiles.scoped_repositories(registry), (b, z))
+        self.assertEqual(profiles.scoped_recent_paths(registry, recent), [recent[0], recent[2]])
+        self.assertEqual(profiles.serialise(), saved)
+        self.assertEqual(profiles.remembered_repository(), z.repository_id)
+        profiles.set_active("")
+        self.assertEqual(profiles.scoped_repositories(registry), (a, b, z))
+        self.assertEqual(profiles.scoped_recent_paths(registry, recent), recent)
 
     def test_saved_ids_ignore_unknown_profiles_nonmembers_and_removed_records(self):
         profiles = ProfileRegistry()

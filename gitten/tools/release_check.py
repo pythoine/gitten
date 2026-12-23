@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static source-release checks for gitten 0.2.9."""
+"""Static source-release checks for gitten 0.3.0."""
 from __future__ import annotations
 import ast
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).resolve().parents[1]
 ROOT = PROGRAM.parent
 SOURCE_MANIFEST = PROGRAM / "SOURCE_MANIFEST.sha256"
-EXPECTED_VERSION = "0.2.9"
+EXPECTED_VERSION = "0.3.0"
 EXPECTED_REPOSITORY = "https://github.com/pythoine/gitten"
 GPL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 
@@ -570,7 +570,7 @@ def main() -> int:
         except SyntaxError as exc: fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
     validate_source_manifest()
-    print("gitten 0.2.9 release checks: PASS")
+    print("gitten 0.3.0 release checks: PASS")
     return 0
 
 if __name__ == "__main__":

@@ -37,6 +37,10 @@ class RepositoryRegistry:
     def repositories(self) -> tuple[RepositoryRecord, ...]:
         return tuple(self._repositories)
 
+    def ordered_repositories(self) -> tuple[RepositoryRecord, ...]:
+        """Alphabetical presentation/navigation; never reorder the persisted register."""
+        return tuple(sorted(self._repositories, key=lambda record: (record.name.casefold(), record.repository_id)))
+
     @property
     def active_repository_id(self) -> str:
         return self._active_repository_id
@@ -290,7 +294,7 @@ class ProfileRegistry:
         return profile is not None and repository_id in profile.repository_ids
 
     def scoped_repositories(self, registry: RepositoryRegistry) -> tuple[RepositoryRecord, ...]:
-        return tuple(record for record in registry.repositories if self.contains(record.repository_id))
+        return tuple(record for record in registry.ordered_repositories() if self.contains(record.repository_id))
 
     def remember_repository(self, profile_id: str, repository_id: str) -> bool:
         if profile_id and self.get(profile_id) is None:

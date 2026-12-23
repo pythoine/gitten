@@ -1,3 +1,13 @@
+# gitten 0.3.0 — Alphabetical ordering QA
+
+- Register repositories in deliberately unsorted order, using display labels different from folder basenames and mixed letter case. Test deterministic equal-label ties, rename, relink and persistence round-trip without mutating stored registration order or IDs.
+- Verify All Repositories and scoped welcome/manager views, search filtering, full Manage Profiles membership list and Add to Profile candidate order. Verify selection and membership survive rename; profile membership checkbox states remain correct.
+- Exercise both actual Ctrl+Up/Down and Ctrl+Left/Right alternatives in global and named sessions, including no-active state, non-wrapping endpoints and busy guard. Preserve named-profile remembered sessions.
+- Verify both Recent Repositories presentations retain chronological MRU order under global and scoped browsing.
+- Repeat the complete inherited relocation and UI suite, package checks, executable modes and manifest verification on the fresh source extraction. Verify that the root README differs from the supplied baseline only by the version.
+
+---
+
 # gitten 0.2.9 — Relocation QA
 
 - Confirm exact Manage Repository action order and separators in All Repositories and named profiles; ensure active/inactive selection, cancellation and busy guards.

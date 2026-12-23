@@ -1123,3 +1123,101 @@ class RepositoryWorkflowQtTests(unittest.TestCase):
         self.assertTrue(destination.is_dir())
         self.assertFalse(self.a.root.exists())
         self.assertEqual(w.repository_registry.get(item).folder, self.a.root)
+
+    def test_030_all_repository_presentations_share_label_order_and_mru(self):
+        from gitten.app import ProfilesDialog, RepositoriesDialog
+        from gitten.git_backend import GitRepository
+        from PyQt6.QtCore import Qt
+        w = self.window
+        c = GitRepository.init(self.root / "Gamma")
+        d = GitRepository.init(self.root / "Delta")
+        # Folder names and registration order deliberately disagree with display labels.
+        z, a, b, delta = (w.repository_registry.add_folder(repo.root, label)
+                         for repo, label in ((self.a, "Zulu"), (self.b, "alpha"),
+                                             (c, "Bravo"), (d, "Delta")))
+        p = w.profile_registry.add("Scoped").profile_id
+        for record in (z, b):
+            w.profile_registry.set_membership(p, record.repository_id, True)
+        recent = [str(record.folder) for record in (z, a, b, delta)]
+        w.recent_repositories = recent[:]
+        w._persist_profiles()
+        expected = [record.repository_id for record in (a, b, delta, z)]
+        def ids(widget, role=Qt.ItemDataRole.UserRole):
+            return [widget.item(i).data(role) for i in range(widget.count())]
+        def verify_recents(paths):
+            self.assertEqual(ids(w.start_recent), paths)
+            self.assertEqual([action.text() for action in w.recent_menu.actions()
+                              if not action.isSeparator() and action.text() != "Clear Recent Repositories"],
+                             paths)
+        self.assertEqual(ids(w.start_repositories), expected)
+        verify_recents(recent)
+        manager = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        self.assertEqual(ids(manager.repository_list, manager.REPOSITORY_ID_ROLE), expected)
+        manager.reject()
+        profile_manager = ProfilesDialog(w.profile_registry, w.repository_registry, w)
+        self.assertEqual(ids(profile_manager.repository_list, profile_manager.REPOSITORY_ID_ROLE), expected)
+        profile_manager.profile_list.setCurrentRow(1)
+        self.assertEqual(ids(profile_manager.repository_list, profile_manager.REPOSITORY_ID_ROLE), expected)
+        self.assertEqual([profile_manager.repository_list.item(i).checkState()
+                          for i in range(4)], [Qt.CheckState.Unchecked, Qt.CheckState.Checked,
+                                               Qt.CheckState.Unchecked, Qt.CheckState.Checked])
+        profile_manager.reject()
+        w._select_profile(p)
+        self.assertEqual(ids(w.start_repositories), [b.repository_id, z.repository_id])
+        verify_recents([recent[0], recent[2]])
+        manager = RepositoriesDialog(w.repository_registry, w, profiles=w.profile_registry)
+        manager.registry_changed.connect(w._persist_repository_registry)
+        self.assertEqual(ids(manager.repository_list, manager.REPOSITORY_ID_ROLE),
+                         [b.repository_id, z.repository_id])
+        with patch("gitten.app.QInputDialog.getItem", return_value=("", False)) as chooser:
+            manager.add_to_profile_action.trigger()
+            self.assertEqual(chooser.call_args.args[3],
+                             [f"alpha — {a.folder}", f"Delta — {delta.folder}"])
+        manager.search_edit.setText("zulu")
+        self.assertEqual(ids(manager.repository_list, manager.REPOSITORY_ID_ROLE), [z.repository_id])
+        manager.search_edit.clear()
+        manager._populate(z.repository_id)
+        with patch("gitten.app.QInputDialog.getText", return_value=("aardvark", True)):
+            manager.rename_action.trigger()
+        self.assertEqual(ids(manager.repository_list, manager.REPOSITORY_ID_ROLE),
+                         [z.repository_id, b.repository_id])
+        self.assertEqual(manager._selected_id(), z.repository_id)
+        self.assertEqual(ids(w.start_repositories), [z.repository_id, b.repository_id])
+        verify_recents([recent[0], recent[2]])
+        self.assertEqual([r.repository_id for r in w.repository_registry.repositories],
+                         [r.repository_id for r in (z, a, b, delta)])
+        manager.reject()
+
+    def test_030_keyboard_navigation_follows_visible_sorted_order(self):
+        from gitten.git_backend import GitRepository
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        w = self.window
+        c = GitRepository.init(self.root / "Gamma")
+        z, a, b = (w.repository_registry.add_folder(repo.root, label)
+                   for repo, label in ((self.a, "Zulu"), (self.b, "alpha"), (c, "Bravo")))
+        profile = w.profile_registry.add("Subset")
+        for record in (z, a):
+            w.profile_registry.set_membership(profile.profile_id, record.repository_id, True)
+        w._persist_profiles()
+        w.show(); w.activateWindow(); self.app.processEvents()
+        def cycle(key, record):
+            control = w.diff_view if w.repository else w.start_repositories
+            control.setFocus(); self.app.processEvents()
+            QTest.keyClick(control, key, Qt.KeyboardModifier.ControlModifier)
+            self.drain()
+            self.assertEqual(w.repository_registry.active_repository_id, record.repository_id)
+            self.assertEqual(w.repository.root, record.folder)
+        cycle(Qt.Key.Key_Down, a)
+        cycle(Qt.Key.Key_Right, b)
+        cycle(Qt.Key.Key_Down, z)
+        cycle(Qt.Key.Key_Right, z)  # no wrap
+        cycle(Qt.Key.Key_Left, b)
+        cycle(Qt.Key.Key_Up, a)
+        w._select_profile(profile.profile_id)
+        self.drain()
+        cycle(Qt.Key.Key_Right, a)
+        cycle(Qt.Key.Key_Down, z)
+        cycle(Qt.Key.Key_Left, a)
+        cycle(Qt.Key.Key_Up, a)  # no wrap
+        self.assertEqual(w.profile_registry.remembered_repository(), a.repository_id)

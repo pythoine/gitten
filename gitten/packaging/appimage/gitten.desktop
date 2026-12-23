@@ -11,4 +11,4 @@ Categories=Development;RevisionControl;
 Keywords=Git;Version Control;Repository;Commit;Diff;Branch;
 StartupNotify=true
 StartupWMClass=gitten
-X-AppImage-Version=0.2.9
+X-AppImage-Version=0.3.0

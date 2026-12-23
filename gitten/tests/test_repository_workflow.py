@@ -342,33 +342,47 @@ class RepositoryWorkflowTests(unittest.TestCase):
         state.monitor_reconcile.start.assert_called_once_with()
         self.assertEqual(state._workers, [worker])
 
-    def test_repository_navigation_follows_registration_order_without_wrap(self):
+    def test_repository_navigation_follows_alphabetical_order_without_wrap(self):
         with tempfile.TemporaryDirectory() as temp:
             registry = RepositoryRegistry()
-            first, second, third = (registry.add_folder(Path(temp) / name) for name in ("Zeta", "Alpha", "Beta"))
+            zeta, alpha, beta = (registry.add_folder(Path(temp) / name) for name in ("Zeta", "Alpha", "Beta"))
+            profiles = ProfileRegistry()
             navigate = source_method("GittenWindow", "_navigate_repository")
-            state = SimpleNamespace(repository_registry=registry, _git_busy=Mock(return_value=False),
-                                    _profile_repositories=lambda: registry.repositories,
+            state = SimpleNamespace(repository_registry=registry, profile_registry=profiles,
+                                    _git_busy=Mock(return_value=False),
                                     _open_registered_repository=Mock(side_effect=registry.set_active))
+            profile_repositories = source_method("GittenWindow", "_profile_repositories")
+            state._profile_repositories = lambda: profile_repositories(state)
             navigate(state, 1)
-            self.assertEqual(registry.active_repository_id, first.repository_id)
+            self.assertEqual(registry.active_repository_id, alpha.repository_id)
             navigate(state, -1)
             self.assertEqual(state._open_registered_repository.call_count, 1)
             navigate(state, 1)
-            self.assertEqual(registry.active_repository_id, second.repository_id)
+            self.assertEqual(registry.active_repository_id, beta.repository_id)
             navigate(state, 1)
-            self.assertEqual(registry.active_repository_id, third.repository_id)
+            self.assertEqual(registry.active_repository_id, zeta.repository_id)
             navigate(state, 1)
             self.assertEqual(state._open_registered_repository.call_count, 3)
             navigate(state, -1)
-            self.assertEqual(registry.active_repository_id, second.repository_id)
+            self.assertEqual(registry.active_repository_id, beta.repository_id)
             state._git_busy.return_value = True
             navigate(state, -1)
-            self.assertEqual(registry.active_repository_id, second.repository_id)
+            self.assertEqual(registry.active_repository_id, beta.repository_id)
             registry.set_active("")
             state._git_busy.return_value = False
             navigate(state, -1)
-            self.assertEqual(registry.active_repository_id, third.repository_id)
+            self.assertEqual(registry.active_repository_id, zeta.repository_id)
+            profile = profiles.add("Scoped")
+            profiles.set_membership(profile.profile_id, zeta.repository_id, True)
+            profiles.set_membership(profile.profile_id, alpha.repository_id, True)
+            profiles.set_active(profile.profile_id)
+            registry.set_active("")
+            navigate(state, 1)
+            self.assertEqual(registry.active_repository_id, alpha.repository_id)
+            navigate(state, 1)
+            self.assertEqual(registry.active_repository_id, zeta.repository_id)
+            navigate(state, -1)
+            self.assertEqual(registry.active_repository_id, alpha.repository_id)
 
     def test_shortcut_filter_requires_a_key_event_and_always_returns_bool(self):
         class GenericEvent:

@@ -1,3 +1,14 @@
+# gitten 0.3.0 — Alphabetical repository ordering
+
+Direct parent: user-supplied `gitten-0.2.9-readme.zip`, SHA-256 `922a4d3fdc53cdcdb01ab2448bfe3681f67490f8ddc34c626c2b844cfd7326c9`.
+
+- Sort registered repositories case-insensitively by their display label across the welcome list, Manage Repositories (All and named profiles), Manage Profiles membership list, Add to Profile selector and previous/next repository navigation.
+- Use one ordered projection of the register, with stable repository ID breaking equal-label ties. Registration order in storage, identity, profile membership, session restoration and recent-history order are unchanged.
+- Renaming a label immediately repositions its entry without changing its selected identity. Both keyboard alternatives follow the same visible order and preserve the existing non-wrapping boundaries.
+- Preserve the corrected root README except for the release number. No changes to relocation, main-window composition, existing commands or shortcut bindings.
+
+---
+
 # gitten 0.2.9 — Repository folder relocation
 
 Direct parent: exact `gitten-0.2.8-source.zip`, SHA-256 `74937376e839e62855e5f869433b801e3db3510705cd2e09818143dfeb3d69e8`.

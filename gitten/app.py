@@ -1585,7 +1585,7 @@ class RepositoriesDialog(QDialog):
         self._populate(repository.repository_id)
 
     def _add_registered(self) -> None:
-        candidates = [record for record in self.registry.repositories
+        candidates = [record for record in self.registry.ordered_repositories()
                       if not self.profiles.contains(record.repository_id, self.profile_id)]
         if not candidates:
             QMessageBox.information(self, app_dialog_title("Add to Profile"),
@@ -1803,7 +1803,7 @@ class ProfilesDialog(QDialog):
             self.repository_list.clear()
             profile = self.profiles.get(profile_id or "")
             selected = set(profile.repository_ids) if profile is not None else set()
-            for repository in self.repositories.repositories:
+            for repository in self.repositories.ordered_repositories():
                 item = QListWidgetItem(repository.name)
                 item.setToolTip(str(repository.folder))
                 item.setData(self.REPOSITORY_ID_ROLE, repository.repository_id)

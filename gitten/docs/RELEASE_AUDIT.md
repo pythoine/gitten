@@ -1,3 +1,13 @@
+# gitten 0.3.0 — Alphabetical ordering scope audit
+
+Exact parent: user-supplied `gitten-0.2.9-readme.zip`, SHA-256 `922a4d3fdc53cdcdb01ab2448bfe3681f67490f8ddc34c626c2b844cfd7326c9`.
+
+RepositoryRegistry.ordered_repositories() supplies one case-folded name/stable-ID projection; raw repositories and serialise() retain insertion order. ProfileRegistry.scoped_repositories() now traverses that projection, preserving its membership predicate. This covers Manage Repositories, the welcome screen and navigation through the existing _profile_repositories route. Two direct presentation loops in app.py (Add to Profile and Manage Profiles) now use the same method. No other app.py methods change. Profile selector order, recent-history chronology, storage shape and relocation remain unchanged. Equal case-folded names deterministically tie-break by stable repository ID, without using filesystem paths as the primary ordering.
+
+Root README is byte-identical to the supplied corrected copy after replacing its single Current release version. Only approved ordering, associated tests, version metadata, internal release documentation and manifest change.
+
+---
+
 # gitten 0.2.9 — Relocation-only scope audit
 
 Direct parent SHA-256: `74937376e839e62855e5f869433b801e3db3510705cd2e09818143dfeb3d69e8`.
