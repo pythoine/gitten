@@ -27,8 +27,8 @@ Repositories remain ordinary Git repositories on disk. gitten opens, initializes
 The normal supported workflow can be completed graphically: inspect changes, stage files or individual textual hunks, commit, manage remotes and branches, Fetch, Pull, Push, inspect conflicts and history, restore earlier file contents, and authenticate an HTTPS GitHub remote through GitHub CLI when that integration is available.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/pythoine/.github/main/screenshots/gitten/screenshot-gitten-launcher.png" alt="Launcher" width="400"/>
-  <img src="https://raw.githubusercontent.com/pythoine/.github/main/screenshots/gitten/screenshot-gitten-repository.png" alt="Repository" width="400"/>
+  <img src="https://raw.githubusercontent.com/pythoine/pythoine.github.io/main/screenshots/gitten/launcher.png" alt="Launcher" width="400"/>
+  <img src="https://raw.githubusercontent.com/pythoine/pythoine.github.io/main/screenshots/gitten/repository.png" alt="Repository" width="400"/>
 </p>
 
 ## Highlights
